@@ -1,7 +1,6 @@
 import {EventEmitter} from 'events';
 import {createHash} from 'crypto';
 
-import {ITionAuthStorage, ITionAuthData} from '../src/tion/auth';
 import {ITionPlatformConfig} from '../src/platform_config';
 import {IHomebridge, HomebridgePlatform, IHomebridgeApi} from '../src/homebridge/framework';
 
@@ -12,18 +11,6 @@ MockLog.warn = MockLog;
 MockLog.error = MockLog;
 MockLog.log = MockLog;
 
-export class MockTionAuthStorage implements ITionAuthStorage {
-    private auth: ITionAuthData;
-
-    public save = jest.fn(async (authData: ITionAuthData) => {
-        this.auth = authData;
-    });
-
-    public load = jest.fn(async () => {
-        return this.auth;
-    });
-}
-
 export class MockPlatformConfig implements ITionPlatformConfig {
     name: string;
     localHash: string;
@@ -33,13 +20,6 @@ export class MockPlatformConfig implements ITionPlatformConfig {
     pollInterval: number;
     requestTimeout: number;
 
-    // Legacy cloud fields kept only for the old cloud client test.
-    homeName: string;
-    userName: string;
-    password: string;
-    apiRequestTimeout: number;
-    getStateDebounce: number;
-
     constructor() {
         this.name = 'Tion';
         this.localHash = 'aabbccdd';
@@ -47,12 +27,6 @@ export class MockPlatformConfig implements ITionPlatformConfig {
         this.percentSpeed = true;
         this.pollInterval = 10;
         this.requestTimeout = 3000;
-
-        this.homeName = 'Home';
-        this.userName = 'test';
-        this.password = 'test';
-        this.apiRequestTimeout = 1001;
-        this.getStateDebounce = 5000;
     }
 }
 
