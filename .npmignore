@@ -3,6 +3,7 @@ __mocks__
 .idea
 docs
 src
+scripts
 test
 examples
 .gitignore
