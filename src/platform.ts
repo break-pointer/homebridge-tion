@@ -44,8 +44,8 @@ export class TionPlatform implements ICommandController {
     private hbAccessories: IHomebridgeAccessory[];
     private zones: ZoneState[];
 
-    private pollTimer?: ReturnType<typeof setInterval>;
-    private retryTimer?: ReturnType<typeof setTimeout>;
+    private pollTimer?: NodeJS.Timeout;
+    private retryTimer?: NodeJS.Timeout;
     private stateFailures = 0;
     private discoveryFailures = 0;
     private stateFailureReported = false;

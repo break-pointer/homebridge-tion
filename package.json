@@ -53,7 +53,7 @@
   },
   "homepage": "https://github.com/break-pointer/homebridge-tion#readme",
   "engines": {
-    "node": ">=8.10.0",
+    "node": ">=18",
     "homebridge": ">=0.4.45"
   },
   "jest": {
@@ -68,7 +68,7 @@
   },
   "devDependencies": {
     "@types/jest": "^26.0.24",
-    "@types/node": "^12.20.43",
+    "@types/node": "18.19.0",
     "@types/node-fetch": "^2.5.12",
     "ghooks": "^2.0.4",
     "jest": "^26.6.3",
