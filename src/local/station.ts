@@ -417,6 +417,12 @@ export class LocalStation implements ILocalStation {
                 reject(error);
             };
             const onListening = (): void => {
+                try {
+                    socket.setBroadcast(true);
+                } catch (error) {
+                    onError(error as Error);
+                    return;
+                }
                 socket.removeListener('error', onError);
                 socket.on('error', error => this.log.error(`UDP socket error: ${error.message}`));
                 resolve();

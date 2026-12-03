@@ -1,3 +1,4 @@
+import { Socket } from 'dgram';
 import { ILog } from '../../src/homebridge/framework';
 import {
   LocalStation, CommandError, IncompleteStateError, StationDiscoveryError,
@@ -95,4 +96,17 @@ test('unknown stationMac throws StationDiscoveryError', async () => {
     stationMac: '112233445566' });
   await expect(client.start()).rejects.toBeInstanceOf(StationDiscoveryError);
   fake.close();
+});
+
+test('enables UDP broadcast before discovery', async () => {
+  const spy = jest.spyOn(Socket.prototype, 'setBroadcast');
+  const client = new LocalStation({ log, hash, listenPort: 0, stationPort: 9,
+    discoveryHosts: ['127.0.0.1'], timeoutMs: 20 });
+  try {
+    await expect(client.start()).rejects.toBeInstanceOf(StationDiscoveryError);
+    expect(spy).toHaveBeenCalledWith(true);
+  } finally {
+    client.stop();
+    spy.mockRestore();
+  }
 });
