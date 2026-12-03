@@ -320,19 +320,22 @@ export class BreezerDevice extends LocalDeviceBase {
     }
 
     private toHomekitSpeed(rawSpeed: number): number {
-        const speed = Math.max(1, Math.round(rawSpeed));
+        const speed = Math.round(rawSpeed);
+        const maxSpeed = this.state.maxSpeed;
+        const clamped = maxSpeed > 0 ? Math.min(maxSpeed, Math.max(1, speed)) : Math.max(1, speed);
         if (!this.config.percentSpeed) {
-            return speed;
+            return clamped;
         }
-        if (this.state.maxSpeed <= 0) {
+        if (maxSpeed <= 0) {
             return 0;
         }
-        return Math.round((Math.min(speed, this.state.maxSpeed) / this.state.maxSpeed) * 100);
+        return Math.round((clamped / maxSpeed) * 100);
     }
 
     private toRawSpeed(homekitSpeed: number): number {
+        const speed = Math.max(1, Math.round(homekitSpeed));
         if (!this.config.percentSpeed) {
-            return Math.max(1, Math.round(homekitSpeed));
+            return this.state.maxSpeed > 0 ? Math.min(speed, this.state.maxSpeed) : speed;
         }
         const maxSpeed = this.state.maxSpeed > 0 ? this.state.maxSpeed : 1;
         return Math.min(maxSpeed, Math.max(1, Math.round((homekitSpeed / 100) * maxSpeed)));

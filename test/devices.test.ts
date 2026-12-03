@@ -100,6 +100,28 @@ test('percentSpeed maps raw speed to 0..100', () => {
     expect(speed.props.maxValue).toBe(100);
 });
 
+test('raw RotationSpeed never exceeds the dynamic maxSpeed', async () => {
+    const device = new BreezerDevice(
+        {...o2State, speed: 9, maxSpeed: 6},
+        log,
+        config,
+        controller,
+        services,
+        characteristics
+    );
+    attachAccessories(device);
+    device.updateState({...o2State, speed: 9, maxSpeed: 6}, undefined);
+    const speed = device.accessories[0]
+        .getService(services.AirPurifier)!
+        .getCharacteristic(characteristics.RotationSpeed);
+    expect(speed.value).toBe(6);
+
+    await new Promise<void>((resolve, reject) => speed.events.set(9, (err: any) => (err ? reject(err) : resolve())));
+    expect(controller.setBreezerSettings).toHaveBeenLastCalledWith(expect.objectContaining({mac: o2State.mac}), {
+        speed: 6,
+    });
+});
+
 test('NaN sensor values do not reach HomeKit', () => {
     const device = new StationDevice(
         {...stationState, co2: 800, temperature: 24, humidity: 40},
