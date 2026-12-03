@@ -16,30 +16,23 @@
           "required": "Пожалуйста, укажите имя плагина"
         }
       },
-      "homeName": {
-        "title": "Имя дома в MagicAir",
-        "description": "Если у вас один дом в MagicAir, оставьте это поле пустым. Если у вас несколько домов, укажите имя дома в MagicAir, приборами в котором вы хотите управлять.",
-        "placeholder": "например, Дом",
+      "stationMac": {
+        "title": "MAC-адрес станции",
+        "description": "Необязательно. Укажите, если в локальной сети найдено несколько станций Tion. Например, AA:BB:CC:DD:EE:FF.",
+        "placeholder": "например, AA:BB:CC:DD:EE:FF",
         "type": "string"
       },
-      "userName": {
-        "title": "Email",
-        "description": "Необходим для входа в систему MagicAir",
+      "localHash": {
+        "title": "Локальный хеш",
+        "description": "8 шестнадцатеричных символов. Получите значение командой tion-local-hash и вставьте его сюда. Это единственный секрет плагина.",
+        "placeholder": "например, aabbccdd",
         "type": "string",
-        "minLength": 1,
+        "format": "password",
+        "minLength": 8,
+        "maxLength": 8,
         "required": true,
         "validationMessages": {
-          "required": "Пожалуйста, укажите email"
-        }
-      },
-      "password": {
-        "title": "Пароль",
-        "description": "Необходим для входа в систему MagicAir",
-        "type": "string",
-        "minLength": 1,
-        "required": true,
-        "validationMessages": {
-          "required": "Пожалуйста, укажите пароль"
+          "required": "Пожалуйста, укажите локальный хеш, полученный командой tion-local-hash"
         }
       },
       "co2Threshold": {
@@ -50,13 +43,27 @@
         "minimum": 0,
         "maximum": 2500
       },
-      "apiRequestTimeout": {
-        "title": "Таймаут запросов к серверу MagiAir, мс",
-        "description": "Таймаут, по истечении которого запрос к серверу MagicAir принудительно завершается с ошибкой ",
+      "percentSpeed": {
+        "title": "Скорость в процентах",
+        "description": "Управлять скоростью бризера в процентах вместо ступеней",
+        "type": "boolean",
+        "default": false
+      },
+      "pollInterval": {
+        "title": "Интервал опроса станции, с",
+        "description": "Как часто плагин запрашивает состояние станции по локальной сети",
         "type": "integer",
-        "default": 1500,
+        "default": 10,
+        "minimum": 5,
+        "maximum": 60
+      },
+      "requestTimeout": {
+        "title": "Таймаут запросов к станции, мс",
+        "description": "Таймаут, по истечении которого запрос к станции по локальной сети принудительно завершается с ошибкой",
+        "type": "integer",
+        "default": 3000,
         "minimum": 1000,
-        "maximum": 30000
+        "maximum": 10000
       }
     }
   },
@@ -66,23 +73,26 @@
       "flex-flow": "row wrap",
       "items": [
         "name",
-        "homeName"
+        "stationMac"
       ]
     },
     {
       "type": "flex",
       "flex-flow": "row wrap",
       "items": [
-        "userName",
-        "password"
+        "localHash"
       ]
     },
     {
       "type": "fieldset",
       "expandable": true,
       "title": "Дополнительно",
-      "items": ["co2Threshold", "apiRequestTimeout"]
+      "items": [
+        "co2Threshold",
+        "percentSpeed",
+        "pollInterval",
+        "requestTimeout"
+      ]
     }
   ]
 }
-  

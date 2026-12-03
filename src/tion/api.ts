@@ -4,7 +4,7 @@ import {ILog} from 'homebridge/framework';
 
 import {ITionAuthApi} from './auth';
 import {ILocation} from './state';
-import {ITionPlatformConfig} from 'platform_config';
+import {ITionCloudConfig} from './legacy_config';
 import {
     CommandStatus,
     CommandTarget,
@@ -38,7 +38,7 @@ export class TionApi implements ITionApi {
     private readonly log: ILog;
 
     private readonly authApi: ITionAuthApi;
-    private readonly config: ITionPlatformConfig;
+    private readonly config: ITionCloudConfig;
 
     private stateRequest?: Promise<ILocation[]>;
     private stateResult?: ILocation[];
@@ -46,7 +46,7 @@ export class TionApi implements ITionApi {
     private lastStateRequestTimestamp: number;
     private lastCommandTimestamp: number;
 
-    constructor(log: ILog, config: ITionPlatformConfig, authApi: ITionAuthApi) {
+    constructor(log: ILog, config: ITionCloudConfig, authApi: ITionAuthApi) {
         this.log = log;
         this.config = config;
         this.authApi = authApi;

@@ -4,7 +4,7 @@ import url from 'url';
 import fetch from 'node-fetch';
 
 import {ILog} from 'homebridge/framework';
-import {ITionPlatformConfig} from '../platform_config';
+import {ITionCloudConfig} from './legacy_config';
 
 export interface ITionAuthData {
     access_token: string;
@@ -58,11 +58,11 @@ export class TionAuthApi implements ITionAuthApi {
     private static refreshClientSecret = 'qwerty';
 
     private log: ILog;
-    private config: ITionPlatformConfig;
+    private config: ITionCloudConfig;
     private myAuthData: ITionAuthData;
     private authStorage: ITionAuthStorage;
 
-    constructor(log: ILog, config: ITionPlatformConfig, storage: ITionAuthStorage) {
+    constructor(log: ILog, config: ITionCloudConfig, storage: ITionAuthStorage) {
         this.log = log;
         this.config = config;
         this.authStorage = storage;

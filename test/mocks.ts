@@ -26,22 +26,32 @@ export class MockTionAuthStorage implements ITionAuthStorage {
 
 export class MockPlatformConfig implements ITionPlatformConfig {
     name: string;
-    homeName: string;
-    stationName?: string;
+    localHash: string;
+    stationMac?: string;
     co2Threshold: number;
-    apiRequestTimeout: number;
+    percentSpeed: boolean;
+    pollInterval: number;
+    requestTimeout: number;
+
+    // Legacy cloud fields kept only for the old cloud client test.
+    homeName: string;
     userName: string;
     password: string;
-    percentSpeed: boolean;
+    apiRequestTimeout: number;
     getStateDebounce: number;
 
     constructor() {
+        this.name = 'Tion';
+        this.localHash = 'aabbccdd';
+        this.co2Threshold = 799;
+        this.percentSpeed = true;
+        this.pollInterval = 10;
+        this.requestTimeout = 3000;
+
         this.homeName = 'Home';
         this.userName = 'test';
         this.password = 'test';
-        this.co2Threshold = 799;
         this.apiRequestTimeout = 1001;
-        this.percentSpeed = true;
         this.getStateDebounce = 5000;
     }
 }
