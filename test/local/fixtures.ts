@@ -1,4 +1,5 @@
 import { FrameCode } from '../../src/local/protocol';
+import { BreezerState, DeviceType, ZoneState } from '../../src/local/state';
 
 export interface Packet {
   frameCode: number;
@@ -288,3 +289,80 @@ export function buildCleverPacket(options: DeviceOptions = {}): Packet {
   const body = buildDeviceBody(0x1010, options, 0, () => undefined);
   return {frameCode: FrameCode.SystemStateMiddle, body};
 }
+
+const SYNTHETIC_MAC = 'aabbccddeeff';
+
+export const o2Device: BreezerState = {
+  type: DeviceType.BreezerO2,
+  mac: 'aa:bb:cc:dd:ee:ff',
+  macBytes: parseMac(SYNTHETIC_MAC),
+  zoneHwId: 1,
+  name: 'O2',
+  firmware: 0x0102,
+  hardware: 0x0001,
+  serial: 'SN0000000000001',
+  status: 1,
+  signal: 0,
+  model: 'breezerO2',
+  on: true,
+  speed: 1,
+  maxSpeed: 3,
+  tempIn: -14,
+  tempOut: 25,
+  targetTemp: 25,
+  heaterInstalled: true,
+  heaterEnabled: true,
+  autoSpeedMin: 0,
+  autoSpeedMax: 4,
+  runSeconds: 1000,
+  filterSeconds: 2000,
+  errors: 0,
+  remoteControlled: false,
+};
+
+export const threeSDevice: BreezerState = {
+  type: DeviceType.Breezer3S,
+  mac: 'aa:bb:cc:dd:ee:ff',
+  macBytes: parseMac(SYNTHETIC_MAC),
+  zoneHwId: 1,
+  name: '3S',
+  firmware: 0x0102,
+  hardware: 0x0001,
+  serial: 'SN0000000000001',
+  status: 1,
+  signal: 0,
+  model: 'breezer3',
+  on: true,
+  speed: 1,
+  maxSpeed: 6,
+  tempIn: -13,
+  tempOut: 19,
+  targetTemp: 25,
+  heaterInstalled: true,
+  heaterEnabled: true,
+  gate: 2,
+  autoSpeedMin: 0,
+  autoSpeedMax: 5,
+  runSeconds: 1000,
+  filterSeconds: 2000,
+  errors: 0,
+  remoteControlled: false,
+};
+
+export const testZone: ZoneState = {
+  name: 'Test Zone',
+  hwId: 0x12345678,
+  mode: 'manual',
+  maxCo2: 800,
+  targetTemp: 22,
+  maxNoise: 0,
+  targetHumidity: 0,
+  maxPm25: 0,
+  maxPm10: 0,
+  temperature: null,
+  humidity: null,
+  co2: null,
+  pm25: null,
+  pm10: null,
+  radon: null,
+};
