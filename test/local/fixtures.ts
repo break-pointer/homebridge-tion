@@ -292,6 +292,27 @@ export function buildCleverPacket(options: DeviceOptions = {}): Packet {
 
 const SYNTHETIC_MAC = 'aabbccddeeff';
 
+// One zone and one station device: first + 2 middles + last = 4 packets total.
+export const statePackets: Packet[] = [
+  firstPacket(3),
+  buildZonePacket({
+    name: 'Test Zone',
+    hwId: 0x12345678,
+    mode: 1,
+    maxCo2: 800,
+    targetTemp: 22,
+    maxNoise: 30,
+    targetHumidity: 40,
+    maxPm25: 35,
+    maxPm10: 50,
+    temperature: 24.4,
+    humidity: 16.5,
+    co2: 830,
+  }),
+  buildStationPacket({ name: 'MagicAir', mac: 'aabbccddeeff', zoneHwId: 1 }),
+  lastPacket(4),
+];
+
 export const o2Device: BreezerState = {
   type: DeviceType.BreezerO2,
   mac: 'aa:bb:cc:dd:ee:ff',
