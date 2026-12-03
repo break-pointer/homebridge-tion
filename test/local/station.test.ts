@@ -70,6 +70,23 @@ test('stationMac selects among several discovery responses', async () => {
   client.stop(); fake.close();
 });
 
+test('multiple stations without stationMac lists the discovered MACs', async () => {
+  const fake = await FakeMagicAirStation.create({ hash, statePackets,
+    discoveryMacs: ['aabbccddeeff', '112233445566'] });
+  const client = new LocalStation({ log, hash, listenPort: 0,
+    stationPort: fake.port, discoveryHosts: ['127.0.0.1'] });
+  let message = '';
+  try {
+    await client.start();
+  } catch (error) {
+    message = (error as Error).message;
+  }
+  expect(message).toContain('Multiple Tion stations found');
+  expect(message).toContain('aa:bb:cc:dd:ee:ff');
+  expect(message).toContain('11:22:33:44:55:66');
+  fake.close();
+});
+
 test('unknown stationMac throws StationDiscoveryError', async () => {
   const fake = await FakeMagicAirStation.create({ hash, statePackets,
     discoveryMacs: ['aabbccddeeff'] });

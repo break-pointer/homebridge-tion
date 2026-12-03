@@ -203,7 +203,7 @@ export class LocalStation implements ILocalStation {
             for (let attempt = 0; attempt <= STATE_QUERY_RETRIES; attempt++) {
                 try {
                     const packets = await this.collectState(station);
-                    return decodeSystemState(packets);
+                    return decodeSystemState(packets, this.log);
                 } catch (error) {
                     lastError = asError(error);
                     const retryable =
@@ -305,7 +305,10 @@ export class LocalStation implements ILocalStation {
                 throw new StationDiscoveryError('No Tion station responded to discovery');
             }
             if (responses.length > 1) {
-                throw new StationDiscoveryError('Multiple Tion stations found; set stationMac to choose one');
+                const macs = responses.map(response => response.mac).join(', ');
+                throw new StationDiscoveryError(
+                    `Multiple Tion stations found; set stationMac to choose one: ${macs}`
+                );
             }
             return responses[0];
         };

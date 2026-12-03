@@ -26,7 +26,7 @@ export function parseLocalHash(value: string): Buffer {
 }
 
 export function validate(log: ILog, config: ITionPlatformConfig): boolean {
-    if (!config || !LOCAL_HASH_PATTERN.test(config.localHash)) {
+    if (!config || typeof config.localHash !== 'string' || !LOCAL_HASH_PATTERN.test(config.localHash)) {
         log.error('config.localHash is missing or invalid; run tion-local-hash to get it');
         return false;
     }

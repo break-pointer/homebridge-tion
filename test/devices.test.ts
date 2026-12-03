@@ -159,9 +159,28 @@ test('every accessory shares the MAC identity and the outside sensor is separate
     const device = new BreezerDevice(o2State, log, config, controller, services, characteristics);
     const accessories = factory.createAccessories(device);
     expect(accessories).toHaveLength(2);
-    expect(accessories[0].context.id).toBe('mac:aa:bb:cc:dd:ee:ff');
-    expect(accessories[1].context.id).toBe('mac:aa:bb:cc:dd:ee:ff');
+    expect(accessories[0].context.id).toBe('mac:aabbccddeeff');
+    expect(accessories[1].context.id).toBe('mac:aabbccddeeff');
     expect(accessories[1].UUID).not.toBe(accessories[0].UUID);
+});
+
+test('non-positive maxSpeed and NaN speed are normalized for HomeKit', () => {
+    const device = new BreezerDevice(
+        {...o2State, speed: NaN, maxSpeed: 0},
+        log,
+        config,
+        controller,
+        services,
+        characteristics
+    );
+    attachAccessories(device);
+    device.updateState({...o2State, speed: NaN, maxSpeed: 0}, undefined);
+    const speed = device.accessories[0]
+        .getService(services.AirPurifier)!
+        .getCharacteristic(characteristics.RotationSpeed);
+    expect(speed.props.maxValue).toBe(1);
+    expect(speed.value).toBe(1);
+    expect(Number.isNaN(speed.value)).toBe(false);
 });
 
 test('filter level follows the 1.x formula and indicates replacement', () => {

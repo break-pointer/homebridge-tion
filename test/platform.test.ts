@@ -198,4 +198,42 @@ describe('Tion local platform', () => {
         await platform['poll']();
         expect(hbApi.unregisterPlatformAccessories).toHaveBeenCalled();
     });
+
+    test('an apply failure after the first poll retries and recovers', async () => {
+        jest.useFakeTimers();
+        const {platform, hbApi, station} = setupWithFakeStation(snapshotWithO2);
+        const applySnapshot = jest.spyOn(platform as any, 'applySnapshot');
+        applySnapshot.mockImplementationOnce(() => {
+            throw new Error('boom');
+        });
+        station.queryState.mockResolvedValue(snapshotWithO2);
+        hbApi.send('didFinishLaunching');
+        await flushMicrotasks();
+        expect(station.queryState).toHaveBeenCalledTimes(1);
+        expect((platform as any).pollTimer).toBeUndefined();
+
+        jest.advanceTimersByTime(1000);
+        await flushMicrotasks();
+        expect(station.queryState).toHaveBeenCalledTimes(2);
+        expect((platform as any).pollTimer).toBeDefined();
+    });
+
+    test('an in-flight poll resolving after shutdown does not re-arm polling', async () => {
+        jest.useFakeTimers();
+        const {platform, station} = setupWithFakeStation(snapshotWithO2);
+        let resolveQuery: (value: StationSnapshot) => void = () => undefined;
+        station.queryState.mockImplementation(
+            () =>
+                new Promise<StationSnapshot>(resolve => {
+                    resolveQuery = resolve;
+                })
+        );
+        const poll = platform['poll']();
+        platform['shutdown']();
+        resolveQuery(snapshotWithO2);
+        await poll;
+        await flushMicrotasks();
+        expect((platform as any).pollTimer).toBeUndefined();
+        expect((platform as any).retryTimer).toBeUndefined();
+    });
 });

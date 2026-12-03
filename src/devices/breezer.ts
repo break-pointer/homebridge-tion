@@ -238,7 +238,7 @@ export class BreezerDevice extends LocalDeviceBase {
                 if (this.config.percentSpeed) {
                     rotationSpeed.setProps({minValue: 0, maxValue: 100, minStep: 1});
                 } else {
-                    rotationSpeed.setProps({minValue: 1, maxValue: this.state.maxSpeed, minStep: 1});
+                    rotationSpeed.setProps({minValue: 1, maxValue: this.effectiveMaxSpeed(), minStep: 1});
                 }
 
                 airPurifier.updateCharacteristic(this.characteristicRegistry.Active, this.state.on ? 1 : 0);
@@ -319,26 +319,28 @@ export class BreezerDevice extends LocalDeviceBase {
         return this.state.filterSeconds <= 0 || this.filterLifeLevel() <= FILTER_REPLACEMENT_THRESHOLD;
     }
 
+    private effectiveMaxSpeed(): number {
+        const maxSpeed = this.finite(this.state.maxSpeed);
+        return maxSpeed > 0 ? maxSpeed : 1;
+    }
+
     private toHomekitSpeed(rawSpeed: number): number {
-        const speed = Math.round(rawSpeed);
-        const maxSpeed = this.state.maxSpeed;
-        const clamped = maxSpeed > 0 ? Math.min(maxSpeed, Math.max(1, speed)) : Math.max(1, speed);
+        const speed = Math.round(this.finite(rawSpeed));
+        const maxSpeed = this.effectiveMaxSpeed();
+        const clamped = Math.min(maxSpeed, Math.max(1, speed));
         if (!this.config.percentSpeed) {
             return clamped;
-        }
-        if (maxSpeed <= 0) {
-            return 0;
         }
         return Math.round((clamped / maxSpeed) * 100);
     }
 
     private toRawSpeed(homekitSpeed: number): number {
-        const speed = Math.max(1, Math.round(homekitSpeed));
+        const requested = this.finite(homekitSpeed);
+        const maxSpeed = this.effectiveMaxSpeed();
         if (!this.config.percentSpeed) {
-            return this.state.maxSpeed > 0 ? Math.min(speed, this.state.maxSpeed) : speed;
+            return Math.min(maxSpeed, Math.max(1, Math.round(requested)));
         }
-        const maxSpeed = this.state.maxSpeed > 0 ? this.state.maxSpeed : 1;
-        return Math.min(maxSpeed, Math.max(1, Math.round((homekitSpeed / 100) * maxSpeed)));
+        return Math.min(maxSpeed, Math.max(1, Math.round((requested / 100) * maxSpeed)));
     }
 
     private getState(callback: (err: any, value?: any) => any, getter: () => any): void {

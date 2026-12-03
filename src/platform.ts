@@ -50,6 +50,7 @@ export class TionPlatform implements ICommandController {
     private discoveryFailures = 0;
     private stateFailureReported = false;
     private migrationDone = false;
+    private stopped = false;
 
     constructor(
         log: ILog,
@@ -103,6 +104,7 @@ export class TionPlatform implements ICommandController {
 
     private init = async (): Promise<void> => {
         this.log.debug('Initializing');
+        this.stopped = false;
 
         try {
             await this.station.start();
@@ -113,6 +115,10 @@ export class TionPlatform implements ICommandController {
             return;
         }
 
+        if (this.stopped) {
+            return;
+        }
+
         this.discoveryFailures = 0;
         this.clearRetry();
         await this.poll();
@@ -120,17 +126,26 @@ export class TionPlatform implements ICommandController {
 
     private shutdown = (): void => {
         this.log.debug('Shutting down');
+        this.stopped = true;
         this.stopPolling();
         this.clearRetry();
         this.station.stop();
     };
 
     private poll = async (): Promise<void> => {
+        if (this.stopped) {
+            return;
+        }
+
         let snapshot: StationSnapshot;
         try {
             snapshot = await this.station.queryState();
         } catch (error) {
             this.handleStateFailure(error);
+            return;
+        }
+
+        if (this.stopped) {
             return;
         }
 
@@ -142,7 +157,7 @@ export class TionPlatform implements ICommandController {
             this.clearRetry();
             this.startPolling();
         } catch (error) {
-            this.log.error(`Failed to apply the station state: ${asError(error).message}`);
+            this.handleApplyFailure(error);
         }
     };
 
@@ -273,10 +288,26 @@ export class TionPlatform implements ICommandController {
     }
 
     private handleStateFailure(error: unknown): void {
+        if (this.stopped) {
+            return;
+        }
         this.log.warn(`Station state query failed: ${asError(error).message}`);
         this.markUnreachable();
         this.stopPolling();
+        this.scheduleFailureRetry();
+    }
 
+    private handleApplyFailure(error: unknown): void {
+        if (this.stopped) {
+            return;
+        }
+        this.log.error(`Failed to apply the station state: ${asError(error).message}`);
+        this.markUnreachable();
+        this.stopPolling();
+        this.scheduleFailureRetry();
+    }
+
+    private scheduleFailureRetry(): void {
         this.stateFailures += 1;
         if (this.stateFailures >= STATE_FAILURE_LIMIT) {
             if (!this.stateFailureReported) {
@@ -301,6 +332,9 @@ export class TionPlatform implements ICommandController {
     }
 
     private scheduleRetry(seconds: number, retry: () => Promise<void> = () => this.poll()): void {
+        if (this.stopped) {
+            return;
+        }
         this.clearRetry();
         this.retryTimer = setTimeout(() => {
             this.retryTimer = undefined;
@@ -316,7 +350,7 @@ export class TionPlatform implements ICommandController {
     }
 
     private startPolling(): void {
-        if (this.pollTimer) {
+        if (this.stopped || this.pollTimer) {
             return;
         }
         this.pollTimer = setInterval(() => void this.poll(), this.pollIntervalMs());

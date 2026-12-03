@@ -30,6 +30,7 @@ describe('Test Platform Config', () => {
     test('missing or invalid localHash fails validation', () => {
         expect(validate(log, { name: 'Tion', localHash: 'xyz' } as any)).toBe(false);
         expect(validate(log, { name: 'Tion' } as any)).toBe(false);
+        expect(validate(log, { name: 'Tion', localHash: 12345678 } as any)).toBe(false);
         expect(log.error).toHaveBeenCalledWith(expect.stringContaining('tion-local-hash'));
     });
 

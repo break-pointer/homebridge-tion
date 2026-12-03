@@ -1,3 +1,4 @@
+import {ILog} from '../homebridge/framework';
 import {FrameCode} from './protocol';
 
 export enum DeviceType {
@@ -100,6 +101,7 @@ const RECORD_HEADER_SIZE = 6;
 const RECORD_ZONE = 0x100;
 const RECORD_DEVICE = 0x101;
 const DEVICE_PAYLOAD_BASE_SIZE = 136;
+const unsupportedTypesLogged = new Set<number>();
 
 class Reader {
     private offset: number;
@@ -253,7 +255,7 @@ export function parseZone(body: Buffer): ZoneState {
     };
 }
 
-export function parseDevice(body: Buffer): DeviceState | null {
+export function parseDevice(body: Buffer, log?: ILog): DeviceState | null {
     if (body.length < RECORD_HEADER_SIZE + DEVICE_PAYLOAD_BASE_SIZE) {
         throw new StateParseError(
             `Device record too short: ${body.length} byte(s), need at least ` +
@@ -384,11 +386,20 @@ export function parseDevice(body: Buffer): DeviceState | null {
         }
         default:
             // 4S, Clever and unknown device types are recognised but not decoded.
+            if ((type === DeviceType.Breezer4S || type === DeviceType.Clever) && log) {
+                if (!unsupportedTypesLogged.has(type)) {
+                    unsupportedTypesLogged.add(type);
+                    log.warn(`Unsupported Tion device type 0x${type.toString(16)}; skipping`);
+                }
+            }
             return null;
     }
 }
 
-export function decodeSystemState(packets: Array<{frameCode: number; body: Buffer}>): StationSnapshot {
+export function decodeSystemState(
+    packets: Array<{frameCode: number; body: Buffer}>,
+    log?: ILog
+): StationSnapshot {
     const zones: ZoneState[] = [];
     const devices: DeviceState[] = [];
     for (const packet of packets) {
@@ -402,7 +413,7 @@ export function decodeSystemState(packets: Array<{frameCode: number; body: Buffe
         if (recordType === RECORD_ZONE) {
             zones.push(parseZone(packet.body));
         } else if (recordType === RECORD_DEVICE) {
-            const device = parseDevice(packet.body);
+            const device = parseDevice(packet.body, log);
             if (device) {
                 devices.push(device);
             }

@@ -45,7 +45,9 @@ export abstract class LocalDeviceBase {
     ) {
         this.mac = state.mac;
         this.macBytes = state.macBytes;
-        this.identity = state.mac ? `mac:${state.mac.toLowerCase()}` : state.serial;
+        this.identity = state.mac
+            ? `mac:${state.mac.replace(/[^0-9a-fA-F]/g, '').toLowerCase()}`
+            : state.serial;
         this.name = state.name;
         this.modelName = MODEL_NAMES[(state as DeviceState).model] || (state as DeviceState).model;
         this.firmwareRevision = String(state.firmware);

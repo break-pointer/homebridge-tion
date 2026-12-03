@@ -45,6 +45,15 @@ test('unsupported Clever and 4S are skipped', () => {
   expect(parseDevice(build4sPacket({}).body)).toBeNull();
 });
 
+test('an unsupported 4S device is logged once per process', () => {
+  const log = { warn: jest.fn() } as any;
+  const packets = [firstPacket(1), build4sPacket({}), lastPacket(1)];
+  decodeSystemState(packets, log);
+  decodeSystemState(packets, log);
+  expect(log.warn).toHaveBeenCalledTimes(1);
+  expect(log.warn).toHaveBeenCalledWith('Unsupported Tion device type 0x1009; skipping');
+});
+
 test('NaN zone averages become null', () => {
   const zone = parseZone(buildZonePacket({ name: 'Empty', hwId: 0, co2: NaN }).body);
   expect(zone.co2).toBeNull();

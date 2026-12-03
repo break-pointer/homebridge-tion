@@ -192,7 +192,7 @@ test('hash32 matches the APK test vector', () => {
 
 test('UUID bytes use the APK mixed-endian transform', () => {
   expect(uuidToLocalBytes('11111111-1111-4111-8111-111111111111').toString('hex'))
-    .toBe('d744f76df9938c4cb2eb0187bb520eab');
+    .toBe('11111111111111418111111111111111');
 });
 
 test('computeLocalHash returns the little-endian 4-byte hash', () => {
