@@ -3,6 +3,9 @@
   "version": "1.0.23",
   "description": "Homebridge plugin to control Tion breezers",
   "main": "./dist/index.js",
+  "bin": {
+    "tion-local-hash": "dist/login/hash-cli.js"
+  },
   "config": {
     "ghooks": {
       "pre-commit": "npm run type-check && npm run lint && npm run test"
@@ -22,6 +25,7 @@
     "prettier": "prettier --write --config ./.prettierrc src/**/*.ts",
     "test": "jest",
     "build": "ttsc",
+    "postbuild": "node -e \"require('fs').chmodSync('dist/login/hash-cli.js', 0o755)\"",
     "preversion": "npm run type-check && npm run lint && npm run test && npm run build",
     "postversion": "git push && git push --tags"
   },

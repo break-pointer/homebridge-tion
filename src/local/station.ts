@@ -349,7 +349,7 @@ export class LocalStation implements ILocalStation {
             }
             const requestId = randomRequestId();
             let settled = false;
-            let timer: NodeJS.Timeout;
+            let timer: ReturnType<typeof setTimeout>;
             const finish = (error: Error | null, value?: T): void => {
                 if (settled) {
                     return;
