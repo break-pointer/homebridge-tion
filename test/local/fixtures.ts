@@ -1,0 +1,290 @@
+import { FrameCode } from '../../src/local/protocol';
+
+export interface Packet {
+  frameCode: number;
+  body: Buffer;
+}
+
+interface ZoneOptions {
+  name?: string;
+  hwId?: number;
+  mode?: number;
+  maxCo2?: number;
+  targetTemp?: number;
+  maxNoise?: number;
+  targetHumidity?: number;
+  maxPm25?: number;
+  maxPm10?: number;
+  temperature?: number;
+  humidity?: number;
+  co2?: number;
+  pm25?: number;
+  pm10?: number;
+  radon?: number;
+}
+
+interface DeviceOptions {
+  mac?: string;
+  zoneHwId?: number;
+  name?: string;
+  firmware?: number;
+  hardware?: number;
+  serial?: string;
+  status?: number;
+  signal?: number;
+}
+
+interface BreezerOptions extends DeviceOptions {
+  on?: boolean;
+  speed?: number;
+  maxSpeed?: number;
+  tempIn?: number;
+  tempOut?: number;
+  targetTemp?: number;
+  heaterInstalled?: boolean;
+  heaterEnabled?: boolean;
+  gate?: number;
+  autoSpeedMin?: number;
+  autoSpeedMax?: number;
+  runSeconds?: number;
+  filterSeconds?: number;
+  errors?: number;
+  remoteControlled?: boolean;
+}
+
+interface SensorOptions extends DeviceOptions {
+  co2?: number;
+  temperature?: number;
+  humidity?: number;
+}
+
+class Writer {
+  private offset = 0;
+
+  constructor(private readonly buffer: Buffer) {}
+
+  public skip(length: number): void {
+    this.offset += length;
+  }
+
+  public u8(value: number): void {
+    this.buffer.writeUInt8(value, this.offset);
+    this.offset += 1;
+  }
+
+  public i8(value: number): void {
+    this.buffer.writeInt8(value, this.offset);
+    this.offset += 1;
+  }
+
+  public u16(value: number): void {
+    this.buffer.writeUInt16LE(value, this.offset);
+    this.offset += 2;
+  }
+
+  public i16(value: number): void {
+    this.buffer.writeInt16LE(value, this.offset);
+    this.offset += 2;
+  }
+
+  public u32(value: number): void {
+    this.buffer.writeUInt32LE(value, this.offset);
+    this.offset += 4;
+  }
+
+  public i32(value: number): void {
+    this.buffer.writeInt32LE(value, this.offset);
+    this.offset += 4;
+  }
+
+  public f32(value: number): void {
+    this.buffer.writeFloatLE(value, this.offset);
+    this.offset += 4;
+  }
+
+  public bool(value: boolean): void {
+    this.u8(value ? 1 : 0);
+  }
+
+  public bytes(value: Buffer): void {
+    value.copy(this.buffer, this.offset);
+    this.offset += value.length;
+  }
+
+  public ascii(value: string, length: number): void {
+    Buffer.from(value, 'ascii').copy(this.buffer, this.offset, 0, length);
+    this.offset += length;
+  }
+
+  public utf16(value: string, length: number): void {
+    Buffer.from(value, 'utf16le').copy(this.buffer, this.offset, 0, length);
+    this.offset += length;
+  }
+}
+
+function parseMac(mac: string): Buffer {
+  const bytes = Buffer.from(mac.replace(/:/g, ''), 'hex');
+  if (bytes.length !== 6) {
+    throw new Error(`Invalid synthetic MAC: ${mac}`);
+  }
+  return bytes;
+}
+
+const ZONE_PAYLOAD_SIZE = 225;
+const DEVICE_HEADER_SIZE = 6;
+const DEVICE_PAYLOAD_BASE_SIZE = 136;
+
+function buildDeviceBody(
+  devType: number,
+  options: DeviceOptions,
+  specificLength: number,
+  writeSpecific: (writer: Writer) => void,
+): Buffer {
+  const body = Buffer.alloc(DEVICE_HEADER_SIZE + DEVICE_PAYLOAD_BASE_SIZE + specificLength);
+  const w = new Writer(body);
+  w.u32(1);
+  w.u16(0x101);
+  w.u16(devType);
+  w.u16(0);
+  w.u16(options.firmware ?? 0x0102);
+  w.u16(options.hardware ?? 0x0001);
+  w.bytes(parseMac(options.mac ?? 'aabbccddeeff'));
+  w.skip(2);
+  w.i32(options.zoneHwId ?? 1);
+  w.skip(4);
+  w.u8(options.status ?? 1);
+  w.u8(options.signal ?? 0);
+  w.ascii(options.serial ?? 'SN0000000000001', 15);
+  w.skip(17);
+  w.skip(6);
+  w.utf16(options.name ?? 'Breezer', 40);
+  w.skip(32);
+  writeSpecific(w);
+  return body;
+}
+
+export function firstPacket(sequence: number): Packet {
+  const body = Buffer.alloc(4);
+  body.writeUInt32LE(sequence, 0);
+  return {frameCode: FrameCode.SystemStateFirst, body};
+}
+
+export function lastPacket(count: number): Packet {
+  const body = Buffer.alloc(4);
+  body.writeUInt32LE(count, 0);
+  return {frameCode: FrameCode.SystemStateLast, body};
+}
+
+export function buildZonePacket(options: ZoneOptions = {}): Packet {
+  const body = Buffer.alloc(DEVICE_HEADER_SIZE + ZONE_PAYLOAD_SIZE);
+  const w = new Writer(body);
+  w.u32(1);
+  w.u16(0x100);
+  w.skip(2);
+  w.i32(options.hwId ?? 1);
+  w.i16(options.mode ?? 0);
+  w.f32(options.maxCo2 ?? 800);
+  w.f32(options.targetTemp ?? 22);
+  w.f32(options.maxNoise ?? 30);
+  w.f32(options.targetHumidity ?? 40);
+  w.f32(options.maxPm25 ?? 35);
+  w.f32(options.maxPm10 ?? 50);
+  w.skip(4);
+  w.skip(4);
+  w.skip(1);
+  w.skip(1);
+  w.skip(2);
+  w.skip(4);
+  w.skip(4);
+  w.f32(options.temperature !== undefined ? options.temperature : 20);
+  w.f32(options.humidity !== undefined ? options.humidity : 40);
+  w.f32(options.co2 !== undefined ? options.co2 : 600);
+  w.f32(options.pm25 !== undefined ? options.pm25 : 10);
+  w.f32(options.pm10 !== undefined ? options.pm10 : 15);
+  w.f32(options.radon !== undefined ? options.radon : NaN);
+  w.skip(16);
+  w.utf16(options.name ?? 'Zone', 100);
+  w.u8(0);
+  w.skip(32);
+  return {frameCode: FrameCode.SystemStateMiddle, body};
+}
+
+export function buildO2Packet(options: BreezerOptions = {}): Packet {
+  const body = buildDeviceBody(0x1004, options, 51, w => {
+    w.bool(false);
+    w.bool(options.on ?? true);
+    w.f32(options.tempIn ?? -14);
+    w.f32(options.tempOut ?? 25);
+    w.f32(options.speed ?? 2);
+    w.f32(0);
+    w.f32(options.targetTemp ?? 25);
+    w.bool(false);
+    w.bool(options.heaterInstalled ?? true);
+    w.bool(options.heaterEnabled ?? true);
+    w.bool(false);
+    w.i32(options.runSeconds ?? 1000);
+    w.i32(options.filterSeconds ?? 2000);
+    w.i32(options.errors ?? 0);
+    w.bool(options.remoteControlled ?? false);
+    w.f32(options.autoSpeedMin ?? 0);
+    w.f32(options.autoSpeedMax ?? 4);
+    w.f32(options.maxSpeed ?? 3);
+  });
+  return {frameCode: FrameCode.SystemStateMiddle, body};
+}
+
+export function build3sPacket(options: BreezerOptions = {}): Packet {
+  const body = buildDeviceBody(0x1007, options, 52, w => {
+    w.bool(false);
+    w.bool(options.on ?? true);
+    w.f32(options.tempIn ?? -13);
+    w.f32(options.tempOut ?? 19);
+    w.f32(options.speed ?? 1);
+    w.f32(0);
+    w.f32(options.targetTemp ?? 18);
+    w.i8(options.gate ?? 2);
+    w.bool(false);
+    w.bool(options.heaterInstalled ?? true);
+    w.bool(options.heaterEnabled ?? true);
+    w.bool(false);
+    w.i32(options.runSeconds ?? 1000);
+    w.i32(options.filterSeconds ?? 2000);
+    w.i32(options.errors ?? 0);
+    w.bool(options.remoteControlled ?? false);
+    w.f32(options.autoSpeedMin ?? 0);
+    w.f32(options.autoSpeedMax ?? 5);
+    w.f32(options.maxSpeed ?? 6);
+  });
+  return {frameCode: FrameCode.SystemStateMiddle, body};
+}
+
+export function buildStationPacket(options: SensorOptions = {}): Packet {
+  const body = buildDeviceBody(0x1000, options, 16, w => {
+    w.i8(-50);
+    w.f32(options.temperature !== undefined ? options.temperature : 24.3);
+    w.f32(options.humidity !== undefined ? options.humidity : 16.4);
+    w.f32(options.co2 !== undefined ? options.co2 : 803);
+    w.skip(3);
+  });
+  return {frameCode: FrameCode.SystemStateMiddle, body};
+}
+
+export function buildCo2PlusPacket(options: SensorOptions = {}): Packet {
+  const body = buildDeviceBody(0x1001, options, 15, w => {
+    w.f32(options.temperature !== undefined ? options.temperature : 21);
+    w.f32(options.humidity !== undefined ? options.humidity : 40);
+    w.f32(options.co2 !== undefined ? options.co2 : 900);
+    w.skip(3);
+  });
+  return {frameCode: FrameCode.SystemStateMiddle, body};
+}
+
+export function build4sPacket(options: DeviceOptions = {}): Packet {
+  const body = buildDeviceBody(0x1009, options, 0, () => undefined);
+  return {frameCode: FrameCode.SystemStateMiddle, body};
+}
+
+export function buildCleverPacket(options: DeviceOptions = {}): Packet {
+  const body = buildDeviceBody(0x1010, options, 0, () => undefined);
+  return {frameCode: FrameCode.SystemStateMiddle, body};
+}
