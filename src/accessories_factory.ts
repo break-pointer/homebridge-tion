@@ -1,12 +1,11 @@
 import {ILog, IHomebridgeAccessory, UuidGen} from './homebridge/framework';
-
-import {TionDeviceBase} from './tion/devices/base';
-import {TionMagicAirStation} from './tion/devices/station';
-import {TionBreezer} from './tion/devices/breezer';
-import {TionCO2Plus} from './tion/devices/co2plus';
+import {LocalDeviceBase} from './devices/base';
+import {BreezerDevice} from './devices/breezer';
+import {StationDevice} from './devices/station';
+import {Co2PlusDevice} from './devices/co2plus';
 
 export interface IAccessoriesFactory {
-    createAccessories(device: TionDeviceBase): IHomebridgeAccessory[];
+    createAccessories(device: LocalDeviceBase): IHomebridgeAccessory[];
 }
 
 export class AccessoriesFactory implements IAccessoriesFactory {
@@ -30,40 +29,29 @@ export class AccessoriesFactory implements IAccessoriesFactory {
         this.generateUuid = generateUuid;
     }
 
-    public createAccessories(device: TionDeviceBase): IHomebridgeAccessory[] {
-        if (device instanceof TionMagicAirStation) {
-            return this.createMagicAirStationAccessories(device);
-        } else if (device instanceof TionBreezer) {
+    public get services(): any {
+        return this.serviceRegistry;
+    }
+
+    public get characteristics(): any {
+        return this.characteristicRegistry;
+    }
+
+    public createAccessories(device: LocalDeviceBase): IHomebridgeAccessory[] {
+        if (device instanceof BreezerDevice) {
             return this.createBreezerAccessories(device);
-        } else if (device instanceof TionCO2Plus) {
+        } else if (device instanceof StationDevice) {
+            return this.createStationAccessories(device);
+        } else if (device instanceof Co2PlusDevice) {
             return this.createCO2PlusAccessories(device);
         } else {
             throw new Error(`Unsupported device type ${device.constructor.name}`);
         }
     }
 
-    private createMagicAirStationAccessories(device: TionMagicAirStation): IHomebridgeAccessory[] {
+    private createStationAccessories(device: StationDevice): IHomebridgeAccessory[] {
         const ret: IHomebridgeAccessory[] = [];
-        const Accessory = this.accessoryClass;
-
-        const accessory: IHomebridgeAccessory = new Accessory('MagicAir Station', this.generateUuid(device.id));
-        accessory.context = {
-            id: device.id,
-        };
-
-        accessory.on('identify', (paired, callback) => {
-            this.log.info(`Identify ${device.id}`);
-
-            callback();
-        });
-
-        accessory
-            .getService(this.serviceRegistry.AccessoryInformation)
-            .setCharacteristic(this.characteristicRegistry.Manufacturer, 'Tion')
-            .setCharacteristic(this.characteristicRegistry.Model, device.modelName)
-            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.mac)
-            .setCharacteristic(this.characteristicRegistry.FirmwareRevision, device.firmwareRevision)
-            .setCharacteristic(this.characteristicRegistry.HardwareRevision, device.hardwareRevision);
+        const accessory = this.createAccessory(device.name, device.identity, device);
 
         accessory
             .addService(this.serviceRegistry.CarbonDioxideSensor, 'CO2')
@@ -78,37 +66,14 @@ export class AccessoriesFactory implements IAccessoriesFactory {
             .addService(this.serviceRegistry.HumiditySensor, 'Влажность')
             .setCharacteristic(this.characteristicRegistry.CurrentRelativeHumidity, 0);
 
-        accessory
-            .addService(this.serviceRegistry.Switch, 'Подсветка')
-            .setCharacteristic(this.characteristicRegistry.On, false);
-
         ret.push(accessory);
 
         return ret;
     }
 
-    private createBreezerAccessories(device: TionBreezer): IHomebridgeAccessory[] {
+    private createBreezerAccessories(device: BreezerDevice): IHomebridgeAccessory[] {
         const ret: IHomebridgeAccessory[] = [];
-        const Accessory = this.accessoryClass;
-
-        const breezerAccessory: IHomebridgeAccessory = new Accessory(device.name, this.generateUuid(device.id));
-        breezerAccessory.context = {
-            id: device.id,
-        };
-
-        breezerAccessory.on('identify', (paired, callback) => {
-            this.log.info(`Identify ${device.id}`);
-
-            callback();
-        });
-
-        breezerAccessory
-            .getService(this.serviceRegistry.AccessoryInformation)
-            .setCharacteristic(this.characteristicRegistry.Manufacturer, 'Tion')
-            .setCharacteristic(this.characteristicRegistry.Model, device.modelName)
-            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.mac)
-            .setCharacteristic(this.characteristicRegistry.FirmwareRevision, device.firmwareRevision)
-            .setCharacteristic(this.characteristicRegistry.HardwareRevision, device.hardwareRevision);
+        const breezerAccessory = this.createAccessory(device.name, device.identity, device);
 
         const airPurifier = breezerAccessory
             .addService(this.serviceRegistry.AirPurifier, 'Приток')
@@ -142,21 +107,7 @@ export class AccessoriesFactory implements IAccessoriesFactory {
 
         ret.push(breezerAccessory);
 
-        const tempSensorAccessory: IHomebridgeAccessory = new Accessory(
-            device.name,
-            this.generateUuid(`${device.id}:outside_temperature`)
-        );
-        tempSensorAccessory.context = {
-            id: device.id,
-        };
-
-        tempSensorAccessory
-            .getService(this.serviceRegistry.AccessoryInformation)
-            .setCharacteristic(this.characteristicRegistry.Manufacturer, 'Tion')
-            .setCharacteristic(this.characteristicRegistry.Model, device.modelName)
-            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.mac)
-            .setCharacteristic(this.characteristicRegistry.FirmwareRevision, device.firmwareRevision)
-            .setCharacteristic(this.characteristicRegistry.HardwareRevision, device.hardwareRevision);
+        const tempSensorAccessory = this.createAccessory(device.name, `${device.identity}:outside_temperature`, device);
 
         tempSensorAccessory
             .addService(this.serviceRegistry.TemperatureSensor, 'Температура уличного воздуха')
@@ -168,28 +119,9 @@ export class AccessoriesFactory implements IAccessoriesFactory {
         return ret;
     }
 
-    private createCO2PlusAccessories(device: TionCO2Plus): IHomebridgeAccessory[] {
+    private createCO2PlusAccessories(device: Co2PlusDevice): IHomebridgeAccessory[] {
         const ret: IHomebridgeAccessory[] = [];
-        const Accessory = this.accessoryClass;
-
-        const accessory: IHomebridgeAccessory = new Accessory(device.name, this.generateUuid(device.id));
-        accessory.context = {
-            id: device.id,
-        };
-
-        accessory.on('identify', (paired, callback) => {
-            this.log.info(`Identify ${device.id}`);
-
-            callback();
-        });
-
-        accessory
-            .getService(this.serviceRegistry.AccessoryInformation)
-            .setCharacteristic(this.characteristicRegistry.Manufacturer, 'Tion')
-            .setCharacteristic(this.characteristicRegistry.Model, device.modelName)
-            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.mac)
-            .setCharacteristic(this.characteristicRegistry.FirmwareRevision, device.firmwareRevision)
-            .setCharacteristic(this.characteristicRegistry.HardwareRevision, device.hardwareRevision);
+        const accessory = this.createAccessory(device.name, device.identity, device);
 
         accessory
             .addService(this.serviceRegistry.CarbonDioxideSensor, 'CO2')
@@ -207,5 +139,30 @@ export class AccessoriesFactory implements IAccessoriesFactory {
         ret.push(accessory);
 
         return ret;
+    }
+
+    private createAccessory(name: string, uuidSeed: string, device: LocalDeviceBase): IHomebridgeAccessory {
+        const Accessory = this.accessoryClass;
+        const accessory: IHomebridgeAccessory = new Accessory(name, this.generateUuid(uuidSeed));
+
+        accessory.context = {
+            id: device.identity,
+        };
+
+        accessory.on('identify', (paired, callback) => {
+            this.log.info(`Identify ${device.identity}`);
+
+            callback();
+        });
+
+        accessory
+            .getService(this.serviceRegistry.AccessoryInformation)
+            .setCharacteristic(this.characteristicRegistry.Manufacturer, 'Tion')
+            .setCharacteristic(this.characteristicRegistry.Model, device.modelName)
+            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.mac)
+            .setCharacteristic(this.characteristicRegistry.FirmwareRevision, device.firmwareRevision)
+            .setCharacteristic(this.characteristicRegistry.HardwareRevision, device.hardwareRevision);
+
+        return accessory;
     }
 }

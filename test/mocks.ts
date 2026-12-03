@@ -1,7 +1,6 @@
 import {EventEmitter} from 'events';
 import {createHash} from 'crypto';
 
-import {ITionAuthStorage, ITionAuthData} from '../src/tion/auth';
 import {ITionPlatformConfig} from '../src/platform_config';
 import {IHomebridge, HomebridgePlatform, IHomebridgeApi} from '../src/homebridge/framework';
 
@@ -12,37 +11,22 @@ MockLog.warn = MockLog;
 MockLog.error = MockLog;
 MockLog.log = MockLog;
 
-export class MockTionAuthStorage implements ITionAuthStorage {
-    private auth: ITionAuthData;
-
-    public save = jest.fn(async (authData: ITionAuthData) => {
-        this.auth = authData;
-    });
-
-    public load = jest.fn(async () => {
-        return this.auth;
-    });
-}
-
 export class MockPlatformConfig implements ITionPlatformConfig {
     name: string;
-    homeName: string;
-    stationName?: string;
+    localHash: string;
+    stationMac?: string;
     co2Threshold: number;
-    apiRequestTimeout: number;
-    userName: string;
-    password: string;
     percentSpeed: boolean;
-    getStateDebounce: number;
+    pollInterval: number;
+    requestTimeout: number;
 
     constructor() {
-        this.homeName = 'Home';
-        this.userName = 'test';
-        this.password = 'test';
+        this.name = 'Tion';
+        this.localHash = 'aabbccdd';
         this.co2Threshold = 799;
-        this.apiRequestTimeout = 1001;
         this.percentSpeed = true;
-        this.getStateDebounce = 5000;
+        this.pollInterval = 10;
+        this.requestTimeout = 3000;
     }
 }
 
@@ -50,12 +34,17 @@ export class MockPlatformAccessory {
     private services: MockServiceBase[];
     private displayName: string;
     private UUID: string;
+    public context: {id: string} = {id: ''};
 
-    constructor(displayName: string, uuid: string) {
+    constructor(displayName: string, uuid: string, serialNumber?: string) {
         this.displayName = displayName;
         this.UUID = uuid;
         this.services = [];
-        this.services.push(new AccessoryInformation(displayName));
+        const information = new AccessoryInformation(displayName);
+        if (serialNumber !== undefined) {
+            information.setCharacteristic(SerialNumber, serialNumber);
+        }
+        this.services.push(information);
     }
 
     addService(service: typeof MockServiceBase, name: string): MockServiceBase {
@@ -68,10 +57,18 @@ export class MockPlatformAccessory {
         const ret = this.services.find(s => s instanceof sClass);
         if (!ret) {
             const firstService = this.services.find(s => !(s instanceof AccessoryInformation));
-            console.log(`Accessory ${this.displayName} with main service ${firstService!.name} is being requested service ${sClass.toString().split(' ')[1]}, but none registered`);
+            console.log(
+                `Accessory ${this.displayName} with main service ${firstService!.name} is being requested service ${
+                    sClass.toString().split(' ')[1]
+                }, but none registered`
+            );
         }
         return ret;
     }
+
+    removeService = jest.fn((service: MockServiceBase) => {
+        this.services = this.services.filter(s => s !== service);
+    });
 
     on = jest.fn((event: string, callback: () => {}) => {});
 }
@@ -141,8 +138,8 @@ class Switch extends MockServiceBase {}
 
 class MockCharacteristicBase {
     value: string | number;
-    events: {};
-    props: {};
+    events: {[direction: string]: any};
+    props: {[name: string]: any};
 
     constructor(value: string | number) {
         this.value = value;
@@ -240,10 +237,7 @@ export class MockHomebridge implements IHomebridge {
             On,
         },
         uuid: {
-            generate: (x: string) =>
-                createHash('md5')
-                    .update(x)
-                    .digest('hex'),
+            generate: (x: string) => createHash('md5').update(x).digest('hex'),
         },
     };
     public user = {};
@@ -260,6 +254,7 @@ export class MockHomebridgeApi implements IHomebridgeApi {
 
     public registerPlatformAccessories = jest.fn((identifier: string, name: string, accessories: any[]) => {});
     public unregisterPlatformAccessories = jest.fn((identifier: string, name: string, accessories: any[]) => {});
+    public updatePlatformAccessories = jest.fn((accessories: any[]) => {});
 
     public on(eventName: string, callback: () => void) {
         this.eventEmitter.on(eventName, callback);

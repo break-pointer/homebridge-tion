@@ -1,50 +1,75 @@
-import {MockLog, MockPlatformConfig} from './mocks';
-import { validate, sanitize } from '../src/platform_config';
+import { parseLocalHash, sanitize, validate } from '../src/platform_config';
+
+function makeLog(): any {
+    return Object.assign(jest.fn(), {
+        debug: jest.fn(),
+        info: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+        log: jest.fn(),
+    });
+}
+
+const log = makeLog();
+
+beforeEach(() => jest.clearAllMocks());
 
 describe('Test Platform Config', () => {
 
-    test('Correct config should pass validation', () => {
-        const config = new MockPlatformConfig();
+    test('defaults are applied and removed cloud fields are warned away', () => {
+        const config: any = { name: 'Tion', localHash: 'aabbccdd',
+            userName: 'x', password: 'y', homeName: 'Home', apiRequestTimeout: 1500 };
 
-        expect(validate(MockLog, config)).toBeTruthy();
-        expect(sanitize(MockLog, config)).toEqual({
-            name: 'Tion',
-            homeName: 'Home',
-            userName: 'test',
-            password: 'test',
-            co2Threshold: 799,
-            apiRequestTimeout: 1001,
-            percentSpeed: true,
-            getStateDebounce: 5000
+        expect(sanitize(log, config)).toEqual({
+            name: 'Tion', localHash: 'aabbccdd', co2Threshold: 800,
+            percentSpeed: false, pollInterval: 10, requestTimeout: 3000,
+        });
+        expect(config.userName).toBeUndefined();
+    });
+
+    test('missing or invalid localHash fails validation', () => {
+        expect(validate(log, { name: 'Tion', localHash: 'xyz' } as any)).toBe(false);
+        expect(validate(log, { name: 'Tion' } as any)).toBe(false);
+        expect(validate(log, { name: 'Tion', localHash: 12345678 } as any)).toBe(false);
+        expect(log.error).toHaveBeenCalledWith(expect.stringContaining('tion-local-hash'));
+    });
+
+    test('parseLocalHash returns the 4 bytes', () => {
+        expect(parseLocalHash('aabbccdd').toString('hex')).toBe('aabbccdd');
+        expect(() => parseLocalHash('aabbcc')).toThrow();
+    });
+
+    test('out-of-range values fall back to defaults', () => {
+        const config: any = {
+            name: 'Tion', localHash: 'aabbccdd',
+            co2Threshold: 2501, pollInterval: 4, requestTimeout: 999,
+        };
+
+        expect(sanitize(log, config)).toEqual({
+            name: 'Tion', localHash: 'aabbccdd', co2Threshold: 800,
+            percentSpeed: false, pollInterval: 10, requestTimeout: 3000,
         });
     });
 
-    test('Invalid config should not pass validation', () => {
-        const config = new MockPlatformConfig();
-        // @ts-expect-error The operand of a 'delete' operator must be optional.
-        delete config.password;
+    test('every removed cloud field is deleted with a warning', () => {
+        const config: any = {
+            name: 'Tion', localHash: 'aabbccdd',
+            userName: 'x', password: 'y', homeName: 'Home', stationName: 'Station',
+            apiRequestTimeout: 1500, getStateDebounce: 5000,
+        };
 
-        expect(validate(MockLog, config)).toBeFalsy();
-    });
+        sanitize(log, config);
 
-    test('Invalid config should be sanitized', () => {
-        const config = new MockPlatformConfig();
-        Object.assign(config, {
-            name: 123,
-            homeName: 123,
-            userName: 123,
-            password: 123,
-            co2Threshold: -100,
-            apiRequestTimeout: 0,
-            percentSpeed: -1
-        });
-
-        expect(sanitize(MockLog, config)).toEqual({
-            name: 'Tion',
-            co2Threshold: 800,
-            apiRequestTimeout: 1500,
-            percentSpeed: false,
-            getStateDebounce: 5000
-        });
+        for (const field of [
+            'userName',
+            'password',
+            'homeName',
+            'stationName',
+            'apiRequestTimeout',
+            'getStateDebounce',
+        ]) {
+            expect(config[field]).toBeUndefined();
+        }
+        expect(log.warn).toHaveBeenCalledTimes(6);
     });
 });

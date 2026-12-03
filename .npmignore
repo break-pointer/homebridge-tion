@@ -3,10 +3,12 @@ __mocks__
 .idea
 docs
 src
+scripts
 test
 examples
 .gitignore
 .npmignore
+CLAUDE.md
 tsconfig.json
 tslint.json
 *.tgz
