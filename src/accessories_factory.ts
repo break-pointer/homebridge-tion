@@ -29,6 +29,14 @@ export class AccessoriesFactory implements IAccessoriesFactory {
         this.generateUuid = generateUuid;
     }
 
+    public get services(): any {
+        return this.serviceRegistry;
+    }
+
+    public get characteristics(): any {
+        return this.characteristicRegistry;
+    }
+
     public createAccessories(device: LocalDeviceBase): IHomebridgeAccessory[] {
         if (device instanceof BreezerDevice) {
             return this.createBreezerAccessories(device);

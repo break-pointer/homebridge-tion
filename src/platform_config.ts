@@ -13,6 +13,7 @@ export interface ITionPlatformConfig extends IHomebridgePlatformConfig {
     apiRequestTimeout: number;
     percentSpeed: boolean;
     getStateDebounce: number;
+    pollInterval?: number; // supplied by the local-first config during the transition
 }
 
 export function validate(log: ILog, config: ITionPlatformConfig): boolean {
