@@ -1,5 +1,5 @@
 import { FrameCode } from '../../src/local/protocol';
-import { BreezerState, DeviceType, ZoneState } from '../../src/local/state';
+import { BreezerState, DeviceType, StationState, ZoneState } from '../../src/local/state';
 
 export interface Packet {
   frameCode: number;
@@ -339,6 +339,26 @@ export const o2Device: BreezerState = {
   filterSeconds: 2000,
   errors: 0,
   remoteControlled: false,
+};
+
+// Alias used by the device-adapter tests; the values are entirely synthetic.
+export const o2State: BreezerState = {...o2Device};
+
+export const stationState: StationState = {
+  type: DeviceType.Station,
+  mac: 'aa:bb:cc:dd:ee:ff',
+  macBytes: parseMac(SYNTHETIC_MAC),
+  zoneHwId: 1,
+  name: 'MagicAir',
+  firmware: 0x0102,
+  hardware: 0x0001,
+  serial: 'SN0000000000001',
+  status: 1,
+  signal: 0,
+  model: 'magicAir',
+  co2: 800,
+  temperature: 24,
+  humidity: 40,
 };
 
 export const threeSDevice: BreezerState = {
