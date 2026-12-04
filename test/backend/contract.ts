@@ -61,10 +61,14 @@ export function runBackendContract(make: () => Promise<{backend: ITionBackend; c
 
         test('execute(setOnOff) resolves', async () => {
             const snapshot = await current().snapshot();
-            expect(snapshot.devices.length).toBeGreaterThan(0);
-            await expect(
-                current().execute(snapshot.devices[0].id, {type: 'setOnOff', on: true})
-            ).resolves.toBeUndefined();
+            const breezer = snapshot.devices.find(device => device.state.kind === 'breezer');
+            if (!breezer) {
+                throw new Error(
+                    'Backend contract requires a controllable breezer (state.kind === "breezer") ' +
+                        'to exercise execute(setOnOff)'
+                );
+            }
+            await expect(current().execute(breezer.id, {type: 'setOnOff', on: true})).resolves.toBeUndefined();
         });
 
         test('stop() twice does not throw', () => {
