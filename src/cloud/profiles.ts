@@ -12,7 +12,9 @@
  *   entry                     { wrapper = 1; DeviceProfileSource = 2 }
  *   wrapper                   { Guid guid = 1 }
  *   Guid                      { fixed64 lo = 1; fixed64 hi = 2 }   // .NET
- *   DeviceProfileSource       { string product_id = 1; repeated DPSchema dps = 13; … }
+ *   DeviceProfileSource       { string product_id = 1; int64 model = 7;
+ *                               repeated int32 submodels = 8;
+ *                               repeated DPSchema dps = 13; … }
  *   DPSchema                  { int dp_id = 1; string code = 2; DPType type = 4;
  *                               DPAccessMode access = 5;
  *                               IntRange props = 8 | FloatRange props = 13; … }
@@ -59,6 +61,10 @@ export interface DeviceProfile {
     id: string;
     productId: string;
     dps: DPSpec[];
+    /** Device model number from `DeviceProfileSource.model`; 0 when absent. */
+    model?: number;
+    /** Models accepted by this profile; empty means every submodel. */
+    submodels?: number[];
 }
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -233,9 +239,19 @@ function decodeSpec(message: ProtoReader): DPSpec | undefined {
     return spec;
 }
 
+function decodePackedVarints(message: ProtoReader): number[] {
+    const values: number[] = [];
+    while (!message.atEnd()) {
+        values.push(message.varint());
+    }
+    return values;
+}
+
 function decodeProfile(id: string, source: Buffer): DeviceProfile {
     const reader = new ProtoReader(source);
     let productId: string | undefined;
+    let model = 0;
+    const submodels: number[] = [];
     const dps: DPSpec[] = [];
 
     while (!reader.atEnd()) {
@@ -245,6 +261,12 @@ function decodeProfile(id: string, source: Buffer): DeviceProfile {
             if (productId === undefined) {
                 productId = value;
             }
+        } else if (field === 7 && wireType === WireType.Varint) {
+            model = reader.varint();
+        } else if (field === 8 && wireType === WireType.LengthDelimited) {
+            submodels.push(...decodePackedVarints(reader.message()));
+        } else if (field === 8 && wireType === WireType.Varint) {
+            submodels.push(reader.varint());
         } else if (field === 13 && wireType === WireType.LengthDelimited) {
             const spec = decodeSpec(reader.message());
             if (spec !== undefined) {
@@ -259,6 +281,8 @@ function decodeProfile(id: string, source: Buffer): DeviceProfile {
         id,
         productId: productId === undefined ? '' : productId,
         dps,
+        model,
+        submodels,
     };
 }
 

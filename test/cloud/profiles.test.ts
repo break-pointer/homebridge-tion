@@ -107,6 +107,8 @@ function fixtureBody(): Buffer {
         ],
         [
             varintField(42, 7), // unknown field in the profile source
+            varintField(7, 32771), // model
+            bytesField(8, new ProtoWriter().varint(0).varint(1024).finish()), // packed submodels
         ]
     );
     const station = profileSource('bs3xx_rf', [
@@ -143,6 +145,10 @@ describe('decodeDeviceProfiles', () => {
             '00000000-0000-0000-0000-000000000003',
         ]);
         expect(profiles.map(profile => profile.productId)).toEqual(['b4s_ble', 'bs3xx_rf', 'extra']);
+        expect(profiles[0].model).toBe(32771);
+        expect(profiles[0].submodels).toEqual([0, 1024]);
+        expect(profiles[1].model).toBe(0);
+        expect(profiles[1].submodels).toEqual([]);
 
         const breezer = profiles[0];
         expect(breezer.dps).toEqual([

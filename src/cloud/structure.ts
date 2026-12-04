@@ -23,10 +23,13 @@
  * The device message references its model by `profile_id`; the product id
  * ("b4s_ble", "bs3xx_rf", …) lives in the profile catalog. Pass the catalog
  * decoded by `decodeDeviceProfiles` to fill `CloudDevice.productId`; without it
- * the field is an empty string.
+ * the field is an empty string. When the referenced profile is stale or absent,
+ * `findProfile` falls back to the device's `model`/`submodel` exactly like the
+ * reference `find_profile`.
  *
- * Devices are grouped into their room by `room_id`. A device without a room
- * cannot be represented by the location/room shape and is omitted.
+ * Devices appear twice: `CloudLocation.devices` holds every field-10 device
+ * (including devices without a room, which the reference keeps at location
+ * level), and each room lists the devices whose `room_id` matches it.
  *
  * Unknown fields at every level are skipped, so a newer server can add fields
  * without breaking decoding. Malformed wire data throws `ProtoError`; a
@@ -44,6 +47,19 @@ export interface CloudDevice {
     macs: string[];
     profileId: string;
     online: boolean;
+    /** Device model number, when the cloud reports one. */
+    model?: number;
+    /** Device submodel number, when the cloud reports one. */
+    submodel?: number;
+}
+
+// tslint:disable-next-line:interface-name
+export interface AutoControlSettings {
+    enabled: boolean;
+    speedMin: number;
+    speedMax: number;
+    co2Target: number;
+    algorithm: number;
 }
 
 // tslint:disable-next-line:interface-name
@@ -51,6 +67,7 @@ export interface CloudRoom {
     id: string;
     name: string;
     devices: CloudDevice[];
+    auto?: AutoControlSettings;
 }
 
 // tslint:disable-next-line:interface-name
@@ -59,6 +76,8 @@ export interface CloudLocation {
     name: string;
     wstoken: string;
     rooms: CloudRoom[];
+    /** Every device of the location, including devices without a room. */
+    devices: CloudDevice[];
 }
 
 // tslint:disable-next-line:interface-name
@@ -179,6 +198,95 @@ function decodeWrappedUint64(message: ProtoReader): bigint {
     return value;
 }
 
+function decodeWrappedSint64(message: ProtoReader): number | undefined {
+    let value: number | undefined;
+    while (!message.atEnd()) {
+        const {field, wireType} = readTag(message);
+        if (field === 1 && wireType === WireType.Varint) {
+            const candidate = message.sint();
+            if (value === undefined) {
+                value = candidate;
+            }
+        } else {
+            message.skipField(wireType);
+        }
+    }
+    return value;
+}
+
+function decodeWrappedInt(message: ProtoReader): number | undefined {
+    let value: number | undefined;
+    while (!message.atEnd()) {
+        const {field, wireType} = readTag(message);
+        if (field === 1 && wireType === WireType.Varint) {
+            const candidate = message.varint();
+            if (value === undefined) {
+                value = candidate;
+            }
+        } else {
+            message.skipField(wireType);
+        }
+    }
+    return value;
+}
+
+/**
+ * Resolve a device's profile: the referenced profile first, else the only
+ * profile that fits the device's model and submodel (the reference
+ * `find_profile` fallback for stale references).
+ */
+export function findProfile(
+    profiles: ReadonlyMap<string, DeviceProfile>,
+    device: Pick<CloudDevice, 'profileId' | 'model' | 'submodel'>
+): DeviceProfile | undefined {
+    const referenced = device.profileId === '' ? undefined : profiles.get(device.profileId);
+    if (referenced !== undefined) {
+        return referenced;
+    }
+    const model = device.model === undefined ? 0 : device.model;
+    if (model === 0) {
+        return undefined;
+    }
+    const submodel = device.submodel === undefined ? 0 : device.submodel;
+    const fitting: DeviceProfile[] = [];
+    profiles.forEach(profile => {
+        const profileModel = profile.model === undefined ? 0 : profile.model;
+        const submodels = profile.submodels === undefined ? [] : profile.submodels;
+        if (profileModel === model && (submodels.length === 0 || submodels.indexOf(submodel) >= 0)) {
+            fitting.push(profile);
+        }
+    });
+    return fitting.length === 1 ? fitting[0] : undefined;
+}
+
+/** Decode the `AutoControlParamsInfo` nested in a room (field 7). */
+function decodeAutoControlSettings(message: ProtoReader): AutoControlSettings {
+    let enabled = false;
+    let speedMin = 0;
+    let speedMax = 0;
+    let co2Target = 0;
+    let algorithm = 0;
+
+    while (!message.atEnd()) {
+        const {field, wireType} = readTag(message);
+        if (field === 1 && wireType === WireType.Varint) {
+            enabled = message.bool();
+        } else if (field === 2 && wireType === WireType.Varint) {
+            speedMin = message.varint();
+        } else if (field === 3 && wireType === WireType.Varint) {
+            speedMax = message.varint();
+        } else if (field === 4 && wireType === WireType.Varint) {
+            co2Target = message.varint();
+        } else if (field === 5 && wireType === WireType.Varint) {
+            algorithm = message.varint();
+        } else {
+            message.skipField(wireType);
+        }
+    }
+
+    return {enabled, speedMin, speedMax, co2Target, algorithm};
+}
+
 /** Render a uint64 MAC field as `aa:bb:cc:dd:ee:ff`, or '' for zero. */
 function formatMac(value: bigint): string {
     const mac = value % MAC_MODULUS;
@@ -202,6 +310,8 @@ function decodeDevice(message: ProtoReader, profiles: ReadonlyMap<string, Device
     let roomId = '';
     let profileId = '';
     let online = false;
+    let model: number | undefined;
+    let submodel: number | undefined;
     const macs: string[] = [];
 
     while (!message.atEnd()) {
@@ -215,6 +325,16 @@ function decodeDevice(message: ProtoReader, profiles: ReadonlyMap<string, Device
             const value = decodeWrappedString(message.message());
             if (name === '') {
                 name = value;
+            }
+        } else if (field === 3 && wireType === WireType.LengthDelimited) {
+            const value = decodeWrappedSint64(message.message());
+            if (model === undefined) {
+                model = value;
+            }
+        } else if (field === 4 && wireType === WireType.LengthDelimited) {
+            const value = decodeWrappedInt(message.message());
+            if (submodel === undefined) {
+                submodel = value;
             }
         } else if (field === 10 && wireType === WireType.LengthDelimited) {
             const value = decodeWrappedGuid(message.message());
@@ -238,23 +358,24 @@ function decodeDevice(message: ProtoReader, profiles: ReadonlyMap<string, Device
         }
     }
 
-    const profile = profileId === '' ? undefined : profiles.get(profileId);
-    return {
-        device: {
-            id,
-            productId: profile === undefined ? '' : profile.productId,
-            name,
-            macs,
-            profileId,
-            online,
-        },
-        roomId,
-    };
+    const device: CloudDevice = {id, productId: '', name, macs, profileId, online};
+    if (model !== undefined) {
+        device.model = model;
+    }
+    if (submodel !== undefined) {
+        device.submodel = submodel;
+    }
+    const profile = findProfile(profiles, device);
+    if (profile !== undefined) {
+        device.productId = profile.productId;
+    }
+    return {device, roomId};
 }
 
 function decodeRoom(message: ProtoReader): CloudRoom {
     let id = '';
     let name = '';
+    let auto: AutoControlSettings | undefined;
 
     while (!message.atEnd()) {
         const {field, wireType} = readTag(message);
@@ -268,12 +389,21 @@ function decodeRoom(message: ProtoReader): CloudRoom {
             if (name === '') {
                 name = value;
             }
+        } else if (field === 7 && wireType === WireType.LengthDelimited) {
+            const value = decodeAutoControlSettings(message.message());
+            if (auto === undefined) {
+                auto = value;
+            }
         } else {
             message.skipField(wireType);
         }
     }
 
-    return {id, name, devices: []};
+    const room: CloudRoom = {id, name, devices: []};
+    if (auto !== undefined) {
+        room.auto = auto;
+    }
+    return room;
 }
 
 function decodeLocation(
@@ -313,6 +443,7 @@ function decodeLocation(
             roomsById.set(room.id, room);
         }
     }
+    const allDevices = devices.map(item => item.device);
     for (const item of devices) {
         const room = roomsById.get(item.roomId);
         if (room !== undefined) {
@@ -320,7 +451,7 @@ function decodeLocation(
         }
     }
 
-    return {sid, name, wstoken, rooms};
+    return {sid, name, wstoken, rooms, devices: allDevices};
 }
 
 function decodeError(message: ProtoReader): {code: number; message: string} {
