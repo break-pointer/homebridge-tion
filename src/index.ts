@@ -49,7 +49,7 @@ class TionPlatformWrapper extends HomebridgePlatform {
 
         const backend = new LocalBackend({
             log,
-            hash: parseLocalHash(sanitized.localHash),
+            hash: parseLocalHash(sanitized.localHash ?? ''),
             stationMac: sanitized.stationMac,
             pollIntervalSeconds: sanitized.pollInterval,
             timeoutMs: sanitized.requestTimeout,
