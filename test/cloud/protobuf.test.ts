@@ -353,6 +353,21 @@ describe('unknown fields', () => {
         expect(reader.atEnd()).toBe(true);
     });
 
+    test('skips an unknown negative int64 varint field', () => {
+        const buffer = Buffer.concat([
+            Buffer.from([0x08]), // field 1, varint
+            Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]), // -1 int64
+            Buffer.from([0x10, 0x2a]), // field 2, varint
+        ]);
+        const reader = new ProtoReader(buffer);
+
+        expect(reader.varint()).toBe(0x08);
+        reader.skipField(0);
+        expect(reader.varint()).toBe(0x10);
+        expect(reader.varint()).toBe(42);
+        expect(reader.atEnd()).toBe(true);
+    });
+
     test('skipping a truncated field throws', () => {
         expect(() => new ProtoReader(Buffer.from([0x05])).skipField(2)).toThrow(ProtoError);
         expect(() => new ProtoReader(Buffer.from([1, 2, 3, 4])).skipField(1)).toThrow(ProtoError);

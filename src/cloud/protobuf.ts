@@ -215,7 +215,9 @@ export class ProtoReader {
     public skipField(wireType: number): void {
         switch (wireType) {
             case WireType.Varint:
-                this.varint();
+                // Use the 64-bit path: an unknown negative int64 field arrives
+                // as a ten-byte sign-extended varint that `varint()` rejects.
+                this.varintBigInt();
                 return;
             case WireType.Fixed64:
                 this.requireBytes(8);
