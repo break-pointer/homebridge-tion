@@ -1,21 +1,23 @@
+import {BackendDevice, DeviceState, StationState} from '../backend';
 import {IHomebridgeAccessory, ILog} from '../homebridge/framework';
 import {ITionPlatformConfig} from '../platform_config';
-import {DeviceState, StationState, ZoneState} from '../local/state';
-import {ICommandController, LocalDeviceBase} from './base';
+import {DeviceExecutor, LocalDeviceBase} from './base';
 
 export class StationDevice extends LocalDeviceBase {
     public state: StationState;
+    private readonly backlightHandled: Set<string>;
 
     constructor(
-        state: StationState,
+        device: BackendDevice,
         log: ILog,
         config: ITionPlatformConfig,
-        controller: ICommandController,
+        execute: DeviceExecutor,
         services: any,
         characteristics: any
     ) {
-        super(state, log, config, controller, services, characteristics);
-        this.state = state;
+        super(device, log, config, execute, services, characteristics);
+        this.state = device.state as StationState;
+        this.backlightHandled = new Set();
     }
 
     public addEventHandlers(accessory: IHomebridgeAccessory): void {
@@ -53,12 +55,60 @@ export class StationDevice extends LocalDeviceBase {
         }
     }
 
-    public updateState(device: DeviceState, zone: ZoneState | undefined): void {
-        if (device.model !== 'magicAir') {
+    public reconcileServices(accessory: IHomebridgeAccessory): void {
+        const existing = accessory.getService(this.serviceRegistry.Switch);
+        if (this.capabilities.backlight) {
+            if (!existing) {
+                accessory
+                    .addService(this.serviceRegistry.Switch, 'Подсветка')
+                    .setCharacteristic(this.characteristicRegistry.On, this.state.backlight ? 1 : 0);
+            }
+            if (!this.backlightHandled.has(accessory.UUID)) {
+                this.backlightHandled.add(accessory.UUID);
+                this.attachBacklightHandlers(accessory);
+            }
+        } else {
+            this.backlightHandled.delete(accessory.UUID);
+            if (existing && accessory.removeService) {
+                accessory.removeService(existing);
+            }
+        }
+    }
+
+    public updateState(state: DeviceState): void {
+        if (state.kind !== 'station') {
             return;
         }
-        this.state = device;
+        this.state = state;
         this.applyState();
+    }
+
+    private attachBacklightHandlers(accessory: IHomebridgeAccessory): void {
+        const backlight = accessory.getService(this.serviceRegistry.Switch);
+        if (!backlight) {
+            return;
+        }
+
+        backlight
+            .getCharacteristic(this.characteristicRegistry.On)
+            .on('get', callback => this.getState(callback, () => (this.state.backlight ? 1 : 0)))
+            .on('set', async (value, callback) => {
+                const on = Boolean(value);
+                try {
+                    await this.execute(this.identity, {type: 'setBacklight', on});
+                    this.state.backlight = on;
+                    this.applyState();
+                    callback();
+                } catch (err) {
+                    this.handleError(
+                        err,
+                        backlight,
+                        this.characteristicRegistry.On,
+                        this.state.backlight ? 1 : 0
+                    );
+                    callback(err.message || err);
+                }
+            });
     }
 
     private applyState(): void {
@@ -92,6 +142,11 @@ export class StationDevice extends LocalDeviceBase {
                     this.finite(this.state.humidity)
                 );
             }
+
+            const backlight = accessory.getService(this.serviceRegistry.Switch);
+            if (backlight) {
+                backlight.updateCharacteristic(this.characteristicRegistry.On, this.state.backlight ? 1 : 0);
+            }
         });
     }
 
@@ -105,5 +160,10 @@ export class StationDevice extends LocalDeviceBase {
             return callback('Not reachable');
         }
         callback(null, getter());
+    }
+
+    private handleError(err: any, service: any, characteristic: any, value: string | number | boolean): void {
+        this.log.error(err.message || err);
+        this.rollbackCharacteristic(service, characteristic, value);
     }
 }

@@ -159,9 +159,7 @@ export class AccessoriesFactory implements IAccessoriesFactory {
             .getService(this.serviceRegistry.AccessoryInformation)
             .setCharacteristic(this.characteristicRegistry.Manufacturer, 'Tion')
             .setCharacteristic(this.characteristicRegistry.Model, device.modelName)
-            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.mac)
-            .setCharacteristic(this.characteristicRegistry.FirmwareRevision, device.firmwareRevision)
-            .setCharacteristic(this.characteristicRegistry.HardwareRevision, device.hardwareRevision);
+            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.serialNumber);
 
         return accessory;
     }

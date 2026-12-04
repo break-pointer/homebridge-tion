@@ -1,23 +1,16 @@
 import {AccessoriesFactory} from './accessories_factory';
-import {ICommandController, LocalDeviceBase} from './devices/base';
+import {BackendDevice, BackendHealth, BackendSnapshot, DeviceCommand, ITionBackend} from './backend';
+import {LocalDeviceBase} from './devices/base';
 import {DevicesFactory} from './devices/factory';
 import {IHomebridgeAccessory, IHomebridgeApi, ILog} from './homebridge/framework';
-import {BreezerChanges, buildBreezerSettings, buildZoneMode} from './local/commands';
-import {ILocalStation} from './local/station';
-import {BreezerState, DeviceState, DeviceType, StationSnapshot, ZoneMode, ZoneState} from './local/state';
-import {ITionPlatformConfig, PlatformName, PluginName} from './platform_config';
+import {ITionPlatformConfig, PluginName, PlatformName} from './platform_config';
 
-const DEFAULT_POLL_INTERVAL_SECONDS = 10;
-const BACKOFF_SECONDS = [1, 2, 4, 8, 16, 30];
-const SLOW_PROBE_SECONDS = 60;
-const STATE_FAILURE_LIMIT = 6;
 const MAC_PATTERN = /^[0-9a-f]{12}$/;
 
 // tslint:disable-next-line:interface-name
 interface ActiveDevice {
     device: LocalDeviceBase;
-    state: DeviceState;
-    zone?: ZoneState;
+    backend: BackendDevice;
 }
 
 function asError(error: unknown): Error {
@@ -28,51 +21,47 @@ function normalizeMac(value: string): string {
     return value.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
 }
 
-function identityOf(state: DeviceState): string {
-    return state.mac ? `mac:${normalizeMac(state.mac)}` : state.serial;
-}
-
-export class TionPlatform implements ICommandController {
+export class TionPlatform {
     private readonly log: ILog;
     private readonly hbApi: IHomebridgeApi;
-    private readonly station: ILocalStation;
+    private readonly backend: ITionBackend;
     private readonly config: ITionPlatformConfig;
     private readonly devicesFactory: DevicesFactory;
     private readonly accessoriesFactory: AccessoriesFactory;
 
     private readonly devices: Map<string, LocalDeviceBase>;
     private hbAccessories: IHomebridgeAccessory[];
-    private zones: ZoneState[];
 
-    private pollTimer?: NodeJS.Timeout;
-    private retryTimer?: NodeJS.Timeout;
-    private stateFailures = 0;
-    private discoveryFailures = 0;
-    private stateFailureReported = false;
     private migrationDone = false;
     private stopped = false;
 
+    private unsubscribeSnapshot?: () => void;
+    private unsubscribeHealth?: () => void;
+
     constructor(
-        log: ILog,
         hbApi: IHomebridgeApi,
-        station: ILocalStation,
         config: ITionPlatformConfig,
-        devicesFactory: DevicesFactory,
+        log: ILog,
+        backend: ITionBackend,
         accessoriesFactory: AccessoriesFactory
     ) {
         this.log = log;
         this.hbApi = hbApi;
-        this.station = station;
+        this.backend = backend;
         this.config = config;
-        this.devicesFactory = devicesFactory;
         this.accessoriesFactory = accessoriesFactory;
+        this.devicesFactory = new DevicesFactory(
+            log,
+            config,
+            accessoriesFactory.services,
+            accessoriesFactory.characteristics
+        );
 
         this.devices = new Map();
         this.hbAccessories = [];
-        this.zones = [];
 
-        hbApi.on('didFinishLaunching', this.init);
-        hbApi.on('shutdown', this.shutdown);
+        hbApi.on('didFinishLaunching', this.start);
+        hbApi.on('shutdown', this.stop);
     }
 
     public loadCachedAccessory(accessory: IHomebridgeAccessory): void {
@@ -83,100 +72,15 @@ export class TionPlatform implements ICommandController {
         }
     }
 
-    public async setBreezerSettings(device: BreezerState, changes: BreezerChanges): Promise<void> {
-        const zone = this.zones.find(candidate => candidate.hwId === device.zoneHwId);
-        if (zone && zone.mode === 'auto') {
-            const zoneCommand = buildZoneMode(zone, 'manual');
-            await this.station.sendCommand(zoneCommand.frameCode, zoneCommand.body);
-            zone.mode = 'manual';
-        }
-
-        const settings = buildBreezerSettings(device, changes);
-        await this.station.sendCommand(settings.frameCode, settings.body);
-        await this.refresh();
-    }
-
-    public async setZoneMode(zone: ZoneState, mode: ZoneMode): Promise<void> {
-        const command = buildZoneMode(zone, mode);
-        await this.station.sendCommand(command.frameCode, command.body);
-        await this.refresh();
-    }
-
-    private init = async (): Promise<void> => {
-        this.log.debug('Initializing');
-        this.stopped = false;
-
-        try {
-            await this.station.start();
-        } catch (error) {
-            this.log.error(`Failed to discover the Tion station: ${asError(error).message}`);
-            this.markUnreachable();
-            this.scheduleInitRetry();
-            return;
-        }
-
-        if (this.stopped) {
-            return;
-        }
-
-        this.discoveryFailures = 0;
-        this.clearRetry();
-        await this.poll();
-    };
-
-    private shutdown = (): void => {
-        this.log.debug('Shutting down');
-        this.stopped = true;
-        this.stopPolling();
-        this.clearRetry();
-        this.station.stop();
-    };
-
-    private poll = async (): Promise<void> => {
-        if (this.stopped) {
-            return;
-        }
-
-        let snapshot: StationSnapshot;
-        try {
-            snapshot = await this.station.queryState();
-        } catch (error) {
-            this.handleStateFailure(error);
-            return;
-        }
-
-        if (this.stopped) {
-            return;
-        }
-
-        try {
-            this.migrate(snapshot);
-            this.applySnapshot(snapshot);
-            this.stateFailures = 0;
-            this.stateFailureReported = false;
-            this.clearRetry();
-            this.startPolling();
-        } catch (error) {
-            this.handleApplyFailure(error);
-        }
-    };
-
-    private async refresh(): Promise<void> {
-        await this.poll();
-    }
-
-    private applySnapshot(snapshot: StationSnapshot): void {
-        this.zones = snapshot.zones;
-        const zonesById = new Map<number, ZoneState>();
-        snapshot.zones.forEach(zone => zonesById.set(zone.hwId, zone));
-
+    public applySnapshot(snapshot: BackendSnapshot): void {
         const active: ActiveDevice[] = [];
         const seen = new Set<string>();
-        for (const state of snapshot.devices) {
-            const identity = identityOf(state);
+
+        for (const backendDevice of snapshot.devices) {
+            const identity = backendDevice.id;
             let device = this.devices.get(identity);
             if (!device) {
-                const created = this.devicesFactory.createDevice(state, this);
+                const created = this.devicesFactory.createDevice(backendDevice, this.execute);
                 if (!created) {
                     continue;
                 }
@@ -184,7 +88,7 @@ export class TionPlatform implements ICommandController {
                 this.devices.set(identity, device);
             }
             seen.add(identity);
-            active.push({device, state, zone: zonesById.get(state.zoneHwId)});
+            active.push({device, backend: backendDevice});
         }
 
         Array.from(this.devices.entries()).forEach(([identity, device]) => {
@@ -197,11 +101,71 @@ export class TionPlatform implements ICommandController {
         });
 
         this.mergeAccessories();
+        this.reconcileServices();
 
-        active.forEach(({device, state, zone}) => {
-            device.reachable = true;
-            device.updateState(state, zone);
+        active.forEach(({device, backend: backendDevice}) => {
+            device.reachable = backendDevice.online;
+            device.updateState(backendDevice.state);
         });
+    }
+
+    public start = async (): Promise<void> => {
+        this.log.debug('Initializing');
+        this.stopped = false;
+
+        this.unsubscribeSnapshot = this.backend.onSnapshot(snapshot => {
+            if (this.stopped) {
+                return;
+            }
+            try {
+                this.migrate(snapshot);
+                this.applySnapshot(snapshot);
+            } catch (error) {
+                this.log.error(`Failed to apply the station state: ${asError(error).message}`);
+            }
+        });
+
+        this.unsubscribeHealth = this.backend.onHealth(health => {
+            if (!this.stopped) {
+                this.handleHealth(health);
+            }
+        });
+
+        await this.backend.start();
+    };
+
+    public stop = (): void => {
+        this.log.debug('Shutting down');
+        this.stopped = true;
+
+        if (this.unsubscribeSnapshot) {
+            this.unsubscribeSnapshot();
+            this.unsubscribeSnapshot = undefined;
+        }
+        if (this.unsubscribeHealth) {
+            this.unsubscribeHealth();
+            this.unsubscribeHealth = undefined;
+        }
+
+        this.backend.stop();
+    };
+
+    private execute = (id: string, command: DeviceCommand): Promise<void> => {
+        return this.backend.execute(id, command);
+    };
+
+    private handleHealth(health: BackendHealth): void {
+        if (health.state === 'auth-required') {
+            this.log.error(
+                health.message
+                    ? `Tion authentication is required: ${health.message}. Run tion-login to sign in.`
+                    : 'Tion authentication is required; run tion-login to sign in.'
+            );
+            return;
+        }
+        if (health.state === 'degraded') {
+            this.markUnreachable();
+        }
     }
 
     private mergeAccessories(): void {
@@ -231,34 +195,29 @@ export class TionPlatform implements ICommandController {
         this.hbAccessories = this.hbAccessories.filter(accessory => !removed.has(accessory));
     }
 
-    private migrate(snapshot: StationSnapshot): void {
+    private reconcileServices(): void {
+        this.devices.forEach(device => {
+            device.accessories.forEach(accessory => device.reconcileServices(accessory));
+        });
+    }
+
+    private migrate(snapshot: BackendSnapshot): void {
         if (this.migrationDone) {
             return;
         }
         this.migrationDone = true;
 
-        const byIdentity = new Map<string, IHomebridgeAccessory[]>();
-        snapshot.devices.forEach(state => {
-            const identity = identityOf(state);
-            byIdentity.set(
-                identity,
-                this.hbAccessories.filter(accessory => this.macIdentity(accessory) === identity)
-            );
-        });
-
         const migrated: IHomebridgeAccessory[] = [];
-        byIdentity.forEach((accessories, identity) => {
-            const device = snapshot.devices.find(state => identityOf(state) === identity);
-            if (!device) {
+        snapshot.devices.forEach(device => {
+            if (!device.mac) {
                 return;
             }
-            accessories.forEach(accessory => {
-                accessory.context.id = identity;
-                migrated.push(accessory);
-                if (device.type === DeviceType.Station) {
-                    this.removeBacklightSwitch(accessory);
-                }
-            });
+            this.hbAccessories
+                .filter(accessory => this.macIdentity(accessory) === device.id)
+                .forEach(accessory => {
+                    accessory.context.id = device.id;
+                    migrated.push(accessory);
+                });
         });
 
         if (migrated.length > 0 && this.hbApi.updatePlatformAccessories) {
@@ -280,98 +239,11 @@ export class TionPlatform implements ICommandController {
         return MAC_PATTERN.test(mac) ? `mac:${mac}` : undefined;
     }
 
-    private removeBacklightSwitch(accessory: IHomebridgeAccessory): void {
-        const service = accessory.getService(this.accessoriesFactory.services.Switch);
-        if (service && accessory.removeService) {
-            accessory.removeService(service);
-        }
-    }
-
-    private handleStateFailure(error: unknown): void {
-        if (this.stopped) {
-            return;
-        }
-        this.log.warn(`Station state query failed: ${asError(error).message}`);
-        this.markUnreachable();
-        this.stopPolling();
-        this.scheduleFailureRetry();
-    }
-
-    private handleApplyFailure(error: unknown): void {
-        if (this.stopped) {
-            return;
-        }
-        this.log.error(`Failed to apply the station state: ${asError(error).message}`);
-        this.markUnreachable();
-        this.stopPolling();
-        this.scheduleFailureRetry();
-    }
-
-    private scheduleFailureRetry(): void {
-        this.stateFailures += 1;
-        if (this.stateFailures >= STATE_FAILURE_LIMIT) {
-            if (!this.stateFailureReported) {
-                this.stateFailureReported = true;
-                this.log.error(
-                    'Tion station did not answer six consecutive state queries. Check the localHash ' +
-                        '(run tion-local-hash), that local control is enabled in the Tion app, and the ' +
-                        'network/firewall between Homebridge and the station. Probing every 60 seconds.'
-                );
-            }
-            this.scheduleRetry(SLOW_PROBE_SECONDS);
-            return;
-        }
-
-        this.scheduleRetry(BACKOFF_SECONDS[this.stateFailures - 1]);
-    }
-
-    private scheduleInitRetry(): void {
-        this.discoveryFailures += 1;
-        const index = Math.min(this.discoveryFailures - 1, BACKOFF_SECONDS.length - 1);
-        this.scheduleRetry(BACKOFF_SECONDS[index], () => this.init());
-    }
-
-    private scheduleRetry(seconds: number, retry: () => Promise<void> = () => this.poll()): void {
-        if (this.stopped) {
-            return;
-        }
-        this.clearRetry();
-        this.retryTimer = setTimeout(() => {
-            this.retryTimer = undefined;
-            void retry();
-        }, seconds * 1000);
-    }
-
-    private clearRetry(): void {
-        if (this.retryTimer) {
-            clearTimeout(this.retryTimer);
-            this.retryTimer = undefined;
-        }
-    }
-
-    private startPolling(): void {
-        if (this.stopped || this.pollTimer) {
-            return;
-        }
-        this.pollTimer = setInterval(() => void this.poll(), this.pollIntervalMs());
-    }
-
-    private stopPolling(): void {
-        if (this.pollTimer) {
-            clearInterval(this.pollTimer);
-            this.pollTimer = undefined;
-        }
-    }
-
     private markUnreachable(): void {
         this.devices.forEach(device => {
             device.reachable = false;
             device.accessories.forEach(accessory => (accessory.reachable = false));
         });
         this.hbAccessories.forEach(accessory => (accessory.reachable = false));
-    }
-
-    private pollIntervalMs(): number {
-        return (this.config.pollInterval ?? DEFAULT_POLL_INTERVAL_SECONDS) * 1000;
     }
 }

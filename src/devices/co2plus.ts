@@ -1,21 +1,21 @@
+import {BackendDevice, Co2PlusState, DeviceState} from '../backend';
 import {IHomebridgeAccessory, ILog} from '../homebridge/framework';
 import {ITionPlatformConfig} from '../platform_config';
-import {Co2PlusState, DeviceState, ZoneState} from '../local/state';
-import {ICommandController, LocalDeviceBase} from './base';
+import {DeviceExecutor, LocalDeviceBase} from './base';
 
 export class Co2PlusDevice extends LocalDeviceBase {
     public state: Co2PlusState;
 
     constructor(
-        state: Co2PlusState,
+        device: BackendDevice,
         log: ILog,
         config: ITionPlatformConfig,
-        controller: ICommandController,
+        execute: DeviceExecutor,
         services: any,
         characteristics: any
     ) {
-        super(state, log, config, controller, services, characteristics);
-        this.state = state;
+        super(device, log, config, execute, services, characteristics);
+        this.state = device.state as Co2PlusState;
     }
 
     public addEventHandlers(accessory: IHomebridgeAccessory): void {
@@ -53,11 +53,11 @@ export class Co2PlusDevice extends LocalDeviceBase {
         }
     }
 
-    public updateState(device: DeviceState, zone: ZoneState | undefined): void {
-        if (device.model !== 'co2plus') {
+    public updateState(state: DeviceState): void {
+        if (state.kind !== 'co2plus') {
             return;
         }
-        this.state = device;
+        this.state = state;
         this.applyState();
     }
 

@@ -1,8 +1,52 @@
 import {EventEmitter} from 'events';
 import {createHash} from 'crypto';
 
+import {BackendHealth, BackendSnapshot, DeviceCommand, ITionBackend, Transport} from '../src/backend';
 import {ITionPlatformConfig} from '../src/platform_config';
 import {IHomebridge, HomebridgePlatform, IHomebridgeApi} from '../src/homebridge/framework';
+
+export class FakeBackend implements ITionBackend {
+    public readonly transport: Transport = 'local';
+
+    public start = jest.fn(async () => undefined);
+    public stop = jest.fn();
+    public execute = jest.fn(async (_deviceId: string, _command: DeviceCommand) => undefined);
+
+    private snapshotListeners: Array<(snapshot: BackendSnapshot) => void> = [];
+    private healthListeners: Array<(health: BackendHealth) => void> = [];
+
+    public snapshot(): Promise<BackendSnapshot> {
+        return Promise.resolve({devices: []});
+    }
+
+    public onSnapshot(listener: (snapshot: BackendSnapshot) => void): () => void {
+        this.snapshotListeners.push(listener);
+        return () => {
+            const index = this.snapshotListeners.indexOf(listener);
+            if (index !== -1) {
+                this.snapshotListeners.splice(index, 1);
+            }
+        };
+    }
+
+    public onHealth(listener: (health: BackendHealth) => void): () => void {
+        this.healthListeners.push(listener);
+        return () => {
+            const index = this.healthListeners.indexOf(listener);
+            if (index !== -1) {
+                this.healthListeners.splice(index, 1);
+            }
+        };
+    }
+
+    public emitSnapshot(snapshot: BackendSnapshot): void {
+        this.snapshotListeners.forEach(listener => listener(snapshot));
+    }
+
+    public emitHealth(health: BackendHealth): void {
+        this.healthListeners.forEach(listener => listener(health));
+    }
+}
 
 export const MockLog = (...args) => console.log(...args);
 MockLog.debug = MockLog;
