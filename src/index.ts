@@ -15,8 +15,7 @@ import {
     sanitize,
     validate,
 } from 'platform_config';
-import {LocalStation} from 'local/station';
-import {DevicesFactory} from 'devices/factory';
+import {LocalBackend} from 'local/backend';
 import {AccessoriesFactory} from 'accessories_factory';
 
 let GenerateUuid: UuidGen;
@@ -48,16 +47,16 @@ class TionPlatformWrapper extends HomebridgePlatform {
             return;
         }
 
-        const station = new LocalStation({
+        const backend = new LocalBackend({
             log,
             hash: parseLocalHash(sanitized.localHash),
             stationMac: sanitized.stationMac,
+            pollIntervalSeconds: sanitized.pollInterval,
             timeoutMs: sanitized.requestTimeout,
         });
-        const devicesFactory = new DevicesFactory(log, sanitized, Service, Characteristic);
         const accessoriesFactory = new AccessoriesFactory(log, Service, Characteristic, Accessory, GenerateUuid);
 
-        this.instance = new TionPlatform(log, hbApi, station, sanitized, devicesFactory, accessoriesFactory);
+        this.instance = new TionPlatform(hbApi, sanitized, log, backend, accessoriesFactory);
     }
 
     public configureAccessory = (accessory: IHomebridgeAccessory) => {
