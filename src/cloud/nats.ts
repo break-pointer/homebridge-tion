@@ -15,6 +15,8 @@ export const NATS_URL = 'wss://hwgate-v4.magicair.tion.ru:443';
 export const NATS_SUBPROTOCOL = 'maprot';
 
 const PING_INTERVAL_MS = 15000;
+const CONNECT_TIMEOUT_MS = 10000;
+const PONG_TIMEOUT_MS = 10000;
 const CRLF = Buffer.from('\r\n');
 const CRLF_LENGTH = 2;
 
@@ -77,6 +79,8 @@ export class NatsClient {
     private disconnectedNotified = false;
     private closing = false;
     private pingTimer?: NodeJS.Timeout;
+    private pongTimer?: NodeJS.Timeout;
+    private connectTimer?: NodeJS.Timeout;
     private buffer: Buffer = Buffer.alloc(0);
     private nextSid = 1;
     private readonly subjectSids = new Map<string, string[]>();
@@ -113,6 +117,7 @@ export class NatsClient {
                 socket = this.socketFactory(this.url, [NATS_SUBPROTOCOL]);
             } catch (error) {
                 this.handshakeSettled = true;
+                this.clearHandshake();
                 reject(toError(error));
                 return;
             }
@@ -125,6 +130,7 @@ export class NatsClient {
                 const closeReason = Buffer.isBuffer(reason) ? reason : undefined;
                 this.handleSocketClose(closeCode, closeReason);
             });
+            this.startConnectTimer();
         });
     }
 
@@ -162,7 +168,7 @@ export class NatsClient {
             return;
         }
         this.closing = true;
-        this.clearPingTimer();
+        this.clearTimers();
         this.buffer = Buffer.alloc(0);
         this.subjectSids.clear();
         const socket = this.socket;
@@ -245,25 +251,29 @@ export class NatsClient {
         const connect = {
             verbose: false,
             pedantic: false,
-            tls_required: true,
             name: 'mappV1.1.1225',
             lang: 'nats.ws',
             version: '3.3.1',
             protocol: 1,
+            headers: true,
+            no_responders: true,
             user: options.user,
             auth_token: options.authToken,
             subprotocols: [NATS_SUBPROTOCOL],
         };
         this.send(`CONNECT ${JSON.stringify(connect)}\r\n`);
         this.send('PING\r\n');
+        this.armPongTimeout();
         this.startPingTimer();
     }
 
     private handlePong(): void {
+        this.clearPongTimer();
         if (this.handshakeSettled) {
             return;
         }
         this.handshakeSettled = true;
+        this.clearConnectTimer();
         const resolve = this.handshakeResolve;
         this.clearHandshake();
         if (resolve !== undefined) {
@@ -271,12 +281,24 @@ export class NatsClient {
         }
     }
 
+    private handleConnectTimeout(): void {
+        this.connectTimer = undefined;
+        if (this.handshakeSettled) {
+            return;
+        }
+        this.notifyDisconnect(new NatsError('NATS connect timeout'));
+        this.closeTransport();
+    }
+
+    private handlePongTimeout(): void {
+        this.pongTimer = undefined;
+        this.notifyDisconnect(new NatsError('NATS PONG timeout'));
+        this.closeTransport();
+    }
+
     private handleErrorFrame(message: string): void {
         this.notifyDisconnect(new NatsError(message));
-        const socket = this.socket;
-        if (socket !== undefined) {
-            socket.close();
-        }
+        this.closeTransport();
     }
 
     private handleSocketError(error: Error): void {
@@ -299,7 +321,7 @@ export class NatsClient {
             return;
         }
         this.disconnectedNotified = true;
-        this.clearPingTimer();
+        this.clearTimers();
 
         if (!this.handshakeSettled) {
             this.handshakeSettled = true;
@@ -332,12 +354,26 @@ export class NatsClient {
 
     private startPingTimer(): void {
         this.clearPingTimer();
-        const timer = setInterval(() => this.send('PING\r\n'), PING_INTERVAL_MS);
-        // A heartbeat alone must not keep the Node process alive.
-        if (typeof timer.unref === 'function') {
-            timer.unref();
-        }
+        const timer = setInterval(() => {
+            this.send('PING\r\n');
+            this.armPongTimeout();
+        }, PING_INTERVAL_MS);
+        this.unrefTimer(timer);
         this.pingTimer = timer;
+    }
+
+    private armPongTimeout(): void {
+        this.clearPongTimer();
+        const timer = setTimeout(() => this.handlePongTimeout(), PONG_TIMEOUT_MS);
+        this.unrefTimer(timer);
+        this.pongTimer = timer;
+    }
+
+    private startConnectTimer(): void {
+        this.clearConnectTimer();
+        const timer = setTimeout(() => this.handleConnectTimeout(), CONNECT_TIMEOUT_MS);
+        this.unrefTimer(timer);
+        this.connectTimer = timer;
     }
 
     private clearPingTimer(): void {
@@ -347,9 +383,44 @@ export class NatsClient {
         }
     }
 
+    private clearPongTimer(): void {
+        if (this.pongTimer !== undefined) {
+            clearTimeout(this.pongTimer);
+            this.pongTimer = undefined;
+        }
+    }
+
+    private clearConnectTimer(): void {
+        if (this.connectTimer !== undefined) {
+            clearTimeout(this.connectTimer);
+            this.connectTimer = undefined;
+        }
+    }
+
+    /** Stop heartbeats and deadlines; used by `close()` and by every disconnect path. */
+    private clearTimers(): void {
+        this.clearPingTimer();
+        this.clearPongTimer();
+        this.clearConnectTimer();
+    }
+
+    /** A heartbeat or deadline alone must not keep the Node process alive. */
+    private unrefTimer(timer: NodeJS.Timeout): void {
+        if (typeof timer.unref === 'function') {
+            timer.unref();
+        }
+    }
+
     private clearHandshake(): void {
         this.handshakeResolve = undefined;
         this.handshakeReject = undefined;
+    }
+
+    private closeTransport(): void {
+        const socket = this.socket;
+        if (socket !== undefined) {
+            socket.close();
+        }
     }
 
     private send(data: string | Buffer): void {
@@ -357,7 +428,8 @@ export class NatsClient {
         if (socket === undefined) {
             throw new NatsError('NATS client is not connected');
         }
-        socket.send(data);
+        // NATS-over-WebSocket expects binary frames, never WebSocket text frames.
+        socket.send(Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8'));
     }
 }
 

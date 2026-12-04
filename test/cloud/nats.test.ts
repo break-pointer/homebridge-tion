@@ -1,4 +1,4 @@
-import {NatsClient, NatsSocket, NatsSocketFactory, NATS_URL} from '../../src/cloud/nats';
+import {NatsClient, NatsError, NatsSocket, NatsSocketFactory, NATS_URL} from '../../src/cloud/nats';
 
 interface DeliveredMessage {
     subject: string;
@@ -138,11 +138,12 @@ describe('NatsClient', () => {
         const connectJson = JSON.stringify({
             verbose: false,
             pedantic: false,
-            tls_required: true,
             name: 'mappV1.1.1225',
             lang: 'nats.ws',
             version: '3.3.1',
             protocol: 1,
+            headers: true,
+            no_responders: true,
             user: 'mappkey-id',
             auth_token: 'access-token:wstoken',
             subprotocols: ['maprot'],
@@ -168,6 +169,18 @@ describe('NatsClient', () => {
         expect(socket.sentText()).toContain('SUB hw.tx.location.> 1\r\n');
         client.unsubscribe('hw.tx.location.>');
         expect(socket.sentText()).toContain('UNSUB 1\r\n');
+    });
+
+    it('sends every protocol frame as a binary WebSocket message', async () => {
+        const {client, socket} = await connectClient();
+        client.subscribe('hw.tx.location.>');
+        client.unsubscribe('hw.tx.location.>');
+        client.publish('hw.rx.location.dps.device', Buffer.from([0x01]));
+
+        expect(socket.sent.length).toBeGreaterThan(0);
+        for (const frame of socket.sent) {
+            expect(Buffer.isBuffer(frame)).toBe(true);
+        }
     });
 
     it('sends an exact PUB frame with a binary payload', async () => {
@@ -231,8 +244,61 @@ describe('NatsClient', () => {
             expect(socket.countSent('PING\r\n')).toBe(1);
             jest.advanceTimersByTime(1);
             expect(socket.countSent('PING\r\n')).toBe(2);
+            socket.receive('PONG\r\n');
             jest.advanceTimersByTime(15000);
             expect(socket.countSent('PING\r\n')).toBe(3);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('notifies once when a PING gets no PONG within 10 seconds', async () => {
+        jest.useFakeTimers();
+        try {
+            const {socket, disconnects} = await connectClient();
+            jest.advanceTimersByTime(15000);
+            expect(socket.countSent('PING\r\n')).toBe(2);
+            expect(disconnects).toHaveLength(0);
+
+            jest.advanceTimersByTime(10000);
+            expect(disconnects).toHaveLength(1);
+            expect(disconnects[0]).toBeInstanceOf(NatsError);
+            expect((disconnects[0] as Error).message).toContain('PONG timeout');
+
+            const sentAfterDisconnect = socket.sent.length;
+            jest.advanceTimersByTime(60000);
+            expect(socket.sent.length).toBe(sentAfterDisconnect);
+            expect(disconnects).toHaveLength(1);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('rejects with a typed error and closes the socket when connect times out', async () => {
+        jest.useFakeTimers();
+        try {
+            const {client, sockets} = buildClient();
+            const outcome = client
+                .connect({
+                    user: 'u',
+                    authToken: 'a',
+                    onMessage: () => undefined,
+                    onDisconnect: () => undefined,
+                })
+                .then(
+                    () => undefined,
+                    (error: Error) => error
+                );
+            expect(sockets[0].readyState).toBe(1);
+
+            jest.advanceTimersByTime(9999);
+            expect(sockets[0].readyState).toBe(1);
+            jest.advanceTimersByTime(1);
+
+            const error = await outcome;
+            expect(error).toBeInstanceOf(NatsError);
+            expect((error as Error).message).toContain('connect timeout');
+            expect(sockets[0].readyState).toBe(3);
         } finally {
             jest.useRealTimers();
         }
