@@ -20,6 +20,16 @@ export enum WireType {
 
 const MAX_VARINT_BYTES = 10;
 
+const BIGINT_ZERO = BigInt(0);
+const BIGINT_ONE = BigInt(1);
+const BIGINT_TWO = BigInt(2);
+const BIGINT_128 = BigInt(128);
+const TWO_63 = BigInt('9223372036854775808');
+const TWO_64 = BigInt('18446744073709551616');
+const MAX_UINT64 = BigInt('18446744073709551615');
+const MAX_INT64 = BigInt('9223372036854775807');
+const MIN_INT64 = BigInt('-9223372036854775808');
+
 export class ProtoError extends Error {
     public constructor(message: string) {
         super(message);
@@ -113,9 +123,43 @@ export class ProtoReader {
         throw new ProtoError('varint exceeds ten bytes');
     }
 
+    public varintBigInt(): bigint {
+        let result = BIGINT_ZERO;
+        let multiplier = BIGINT_ONE;
+        for (let index = 0; index < MAX_VARINT_BYTES; index++) {
+            this.requireBytes(1);
+            const byte = this.buffer[this.offset];
+            this.offset += 1;
+            result += BigInt(byte % 128) * multiplier;
+            if (byte < 128) {
+                if (result > MAX_UINT64) {
+                    throw new ProtoError('varint exceeds the unsigned 64-bit range');
+                }
+                return result;
+            }
+            multiplier *= BIGINT_128;
+        }
+        throw new ProtoError('varint exceeds ten bytes');
+    }
+
+    /**
+     * Read a signed int64: the unsigned 64-bit varint reinterpreted as two's
+     * complement. Negative int64 values arrive as ten-byte sign-extended
+     * varints and decode correctly here.
+     */
+    public int64(): bigint {
+        const raw = this.varintBigInt();
+        return raw >= TWO_63 ? raw - TWO_64 : raw;
+    }
+
     public sint(): number {
         const raw = this.varint();
         return raw % 2 === 0 ? raw / 2 : -(raw + 1) / 2;
+    }
+
+    public sintBigInt(): bigint {
+        const raw = this.varintBigInt();
+        return raw % BIGINT_TWO === BIGINT_ZERO ? raw / BIGINT_TWO : -(raw + BIGINT_ONE) / BIGINT_TWO;
     }
 
     public bytes(): Buffer {
@@ -233,6 +277,47 @@ export class ProtoWriter {
         return this.varint(value >= 0 ? value * 2 : -value * 2 - 1);
     }
 
+    /**
+     * Encode an unsigned uint64 varint. Negative values are accepted as signed
+     * int64 and encoded as a ten-byte two's-complement sign-extended varint.
+     */
+    public varintBigInt(value: bigint): this {
+        if (typeof value !== 'bigint') {
+            throw new ProtoError('varintBigInt expects a bigint');
+        }
+        let remaining = value;
+        if (remaining < BIGINT_ZERO) {
+            if (remaining < MIN_INT64) {
+                throw new ProtoError(`varintBigInt is below the signed 64-bit range: ${value}`);
+            }
+            remaining += TWO_64;
+        } else if (remaining > MAX_UINT64) {
+            throw new ProtoError(`varintBigInt exceeds the unsigned 64-bit range: ${value}`);
+        }
+        const bytes: number[] = [];
+        do {
+            let byte = Number(remaining % BIGINT_128);
+            remaining /= BIGINT_128;
+            if (remaining > BIGINT_ZERO) {
+                byte += 128;
+            }
+            bytes.push(byte);
+        } while (remaining > BIGINT_ZERO);
+        this.chunks.push(Buffer.from(bytes));
+        return this;
+    }
+
+    public sintBigInt(value: bigint): this {
+        if (typeof value !== 'bigint') {
+            throw new ProtoError('sintBigInt expects a bigint');
+        }
+        if (value > MAX_INT64 || value < MIN_INT64) {
+            throw new ProtoError(`sintBigInt is outside the signed 64-bit range: ${value}`);
+        }
+        const zigzag = value >= BIGINT_ZERO ? value * BIGINT_TWO : -value * BIGINT_TWO - BIGINT_ONE;
+        return this.varintBigInt(zigzag);
+    }
+
     public bytes(value: Buffer | Uint8Array): this {
         if (!(value instanceof Uint8Array)) {
             throw new ProtoError('bytes expects a Buffer or Uint8Array');
@@ -317,7 +402,10 @@ function inferScalarType(field: ProtoField): ProtoScalarType {
         case WireType.Varint:
             return typeof field.value === 'boolean' ? 'bool' : 'varint';
         case WireType.Fixed64:
-            return typeof field.value === 'bigint' ? 'fixed64' : 'double';
+            if (typeof field.value === 'bigint') {
+                return 'fixed64';
+            }
+            throw new ProtoError('wire type 1 requires an explicit type for non-bigint values (double or fixed64)');
         case WireType.LengthDelimited:
             return typeof field.value === 'string' ? 'string' : 'bytes';
         case WireType.Fixed32:

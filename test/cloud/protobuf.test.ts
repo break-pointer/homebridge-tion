@@ -69,6 +69,65 @@ describe('zigzag sint', () => {
     });
 });
 
+describe('64-bit varints', () => {
+    const MAX_INT64 = BigInt('9223372036854775807');
+    const MIN_INT64 = BigInt('-9223372036854775808');
+    const MAX_UINT64 = BigInt('18446744073709551615');
+
+    function encodeVarint(value: bigint): Buffer {
+        const writer = new ProtoWriter();
+        writer.varintBigInt(value);
+        return writer.finish();
+    }
+
+    function encodeSint(value: bigint): Buffer {
+        const writer = new ProtoWriter();
+        writer.sintBigInt(value);
+        return writer.finish();
+    }
+
+    test('varintBigInt round-trips 2^63-1 through pinned bytes', () => {
+        const encoded = encodeVarint(MAX_INT64);
+        expect(bytesOf(encoded)).toEqual([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]);
+        expect(new ProtoReader(encoded).varintBigInt()).toBe(MAX_INT64);
+    });
+
+    test('varintBigInt round-trips uint64 max through pinned bytes', () => {
+        const encoded = encodeVarint(MAX_UINT64);
+        expect(bytesOf(encoded)).toEqual([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        expect(new ProtoReader(encoded).varintBigInt()).toBe(MAX_UINT64);
+    });
+
+    test('negative int64 is a ten-byte sign-extended varint', () => {
+        const encoded = encodeVarint(BigInt(-1));
+        expect(bytesOf(encoded)).toEqual([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        expect(new ProtoReader(encoded).varintBigInt()).toBe(MAX_UINT64);
+        expect(new ProtoReader(encoded).int64()).toBe(BigInt(-1));
+    });
+
+    test('int64 views the uint64 high bit as negative', () => {
+        const encoded = encodeVarint(MIN_INT64);
+        expect(bytesOf(encoded)).toEqual([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01]);
+        expect(new ProtoReader(encoded).int64()).toBe(MIN_INT64);
+    });
+
+    test('sintBigInt round-trips 64-bit values through pinned bytes', () => {
+        expect(bytesOf(encodeSint(BigInt(-1)))).toEqual([0x01]);
+        expect(bytesOf(encodeSint(BigInt(1)))).toEqual([0x02]);
+        const encoded = encodeSint(MAX_INT64);
+        expect(bytesOf(encoded)).toEqual([0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        expect(new ProtoReader(encoded).sintBigInt()).toBe(MAX_INT64);
+    });
+
+    test('rejects values outside the 64-bit ranges', () => {
+        expect(() => encodeVarint(BigInt('18446744073709551616'))).toThrow(ProtoError);
+        expect(() => encodeVarint(BigInt('-9223372036854775809'))).toThrow(ProtoError);
+        expect(() => encodeSint(BigInt('9223372036854775808'))).toThrow(ProtoError);
+        const overflow = Buffer.from([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02]);
+        expect(() => new ProtoReader(overflow).varintBigInt()).toThrow(ProtoError);
+    });
+});
+
 describe('fixed-width values', () => {
     test('fixed32 writes little-endian and reads back', () => {
         const writer = new ProtoWriter();
@@ -216,6 +275,14 @@ describe('encodeMessage', () => {
         const inner = encodeMessage([{field: 1, wireType: 2, value: 'hi'}]);
         const outer = encodeMessage([{field: 2, wireType: 2, value: inner}]);
         expect(bytesOf(outer)).toEqual([0x12, 0x04, 0x0a, 0x02, 0x68, 0x69]);
+    });
+
+    test('requires an explicit type for numbers on wire type 1', () => {
+        expect(() => encodeMessage([{field: 1, wireType: 1, value: 1.5}])).toThrow(ProtoError);
+        const explicitDouble = encodeMessage([{field: 1, wireType: 1, value: 1.5, type: 'double'}]);
+        expect(bytesOf(explicitDouble)).toEqual([0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f]);
+        const explicitFixed = encodeMessage([{field: 1, wireType: 1, value: 42, type: 'fixed64'}]);
+        expect(bytesOf(explicitFixed)).toEqual([0x09, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
     });
 
     test('rejects a scalar whose type does not match its wire type', () => {
