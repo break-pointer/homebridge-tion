@@ -65,6 +65,10 @@ function generateNonce(): string {
  * separated by a single `\n` and there is no trailing newline.
  */
 export function buildRenewProof(input: RenewProofInput): string {
+    if (!Number.isInteger(input.ts) || input.ts <= 0) {
+        throw new Error(`Renew proof ts must be a positive integer in Unix seconds, got ${input.ts}`);
+    }
+
     const nonce = input.nonce === undefined ? generateNonce() : input.nonce;
 
     return [

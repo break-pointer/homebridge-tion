@@ -108,6 +108,30 @@ describe('buildRenewProof', () => {
         expect(proof).toBe(FIXTURE_PROOF);
     });
 
+    it('rejects a fractional ts', () => {
+        expect(() =>
+            buildRenewProof({
+                keyId: FIXTURE_KEY_ID,
+                renewSessionToken: 'renew-token-fixture',
+                accessToken: 'access-token-fixture',
+                ts: 1764864000.5,
+            })
+        ).toThrow(/positive integer/);
+    });
+
+    it('rejects zero, negative, NaN and infinite ts values', () => {
+        for (const ts of [0, -1, NaN, Infinity, -Infinity]) {
+            expect(() =>
+                buildRenewProof({
+                    keyId: FIXTURE_KEY_ID,
+                    renewSessionToken: 'renew-token-fixture',
+                    accessToken: 'access-token-fixture',
+                    ts,
+                })
+            ).toThrow(/positive integer/);
+        }
+    });
+
     it('generates a fresh base64url nonce of 24 bytes when none is given', () => {
         const input = {
             keyId: FIXTURE_KEY_ID,
