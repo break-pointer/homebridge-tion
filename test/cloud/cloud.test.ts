@@ -214,13 +214,14 @@ function device(id: string, name: string, parts: DeviceParts = {}): Buffer {
 }
 
 function location(id: string, sid: string, name: string, rooms: Buffer[], devices: Buffer[]): Buffer {
-    return Buffer.concat([
-        wrappedGuid(1, id),
-        wrappedString(2, sid),
-        wrappedString(3, name),
-        ...rooms.map(item => bytesField(9, item)),
-        ...devices.map(item => bytesField(10, item)),
-    ]);
+    const parts: Buffer[] = [];
+    if (id !== '') {
+        parts.push(wrappedGuid(1, id));
+    }
+    parts.push(wrappedString(2, sid), wrappedString(3, name));
+    parts.push(...rooms.map(item => bytesField(9, item)));
+    parts.push(...devices.map(item => bytesField(10, item)));
+    return Buffer.concat(parts);
 }
 
 function structureResponse(locations: Buffer[], wstoken: string): Buffer {
@@ -768,6 +769,26 @@ describe('TionCloud lifecycle', () => {
             updateResponse(decodeUpdateRequest(update.payload).commandId, true, [encodeDatapointValue(ON_OFF, true)])
         );
         await expect(promise).resolves.toBeUndefined();
+    });
+
+    it('fails the command with a typed error when the location has no id', async () => {
+        const body = structureResponse(
+            [
+                location(
+                    '',
+                    LOCATION_SID,
+                    LOCATION_NAME,
+                    [room(LIVING_ROOM_ID, 'Living Room', autoControl(true, 1, 5, 800, 1))],
+                    [breezerDevice(true)]
+                ),
+            ],
+            WSTOKEN
+        );
+        const harness = makeHarness({structureBody: body});
+        await harness.cloud.start();
+
+        await expect(harness.cloud.execute(DEVICE_ID, {type: 'setOnOff', on: true})).rejects.toThrow('Home');
+        expect(harness.nats[0].published.some(item => item.subject === `hw.rx.${LOCATION_SID}.dpu.${DEVICE_ID}`)).toBe(false);
     });
 
     it('reconnects with the 1/2/4/8/16/32/60 s backoff', async () => {

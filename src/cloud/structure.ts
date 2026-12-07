@@ -72,6 +72,9 @@ export interface CloudRoom {
 
 // tslint:disable-next-line:interface-name
 export interface CloudLocation {
+    /** Location UUID (the `locationid` header for room-scoped RPCs); '' when absent. */
+    id: string;
+    /** NATS location suffix used to build the `hw.*` subjects. */
     sid: string;
     name: string;
     wstoken: string;
@@ -411,6 +414,7 @@ function decodeLocation(
     wstoken: string,
     profiles: ReadonlyMap<string, DeviceProfile>
 ): CloudLocation {
+    let id = '';
     let sid = '';
     let name = '';
     const rooms: CloudRoom[] = [];
@@ -418,7 +422,12 @@ function decodeLocation(
 
     while (!message.atEnd()) {
         const {field, wireType} = readTag(message);
-        if (field === 2 && wireType === WireType.LengthDelimited) {
+        if (field === 1 && wireType === WireType.LengthDelimited) {
+            const value = decodeWrappedGuid(message.message());
+            if (id === '') {
+                id = value;
+            }
+        } else if (field === 2 && wireType === WireType.LengthDelimited) {
             const value = decodeWrappedString(message.message());
             if (sid === '') {
                 sid = value;
@@ -451,7 +460,7 @@ function decodeLocation(
         }
     }
 
-    return {sid, name, wstoken, rooms, devices: allDevices};
+    return {id, sid, name, wstoken, rooms, devices: allDevices};
 }
 
 function decodeError(message: ProtoReader): {code: number; message: string} {

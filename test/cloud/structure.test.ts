@@ -132,14 +132,15 @@ function device(id: string, name: string, parts: DeviceParts = {}): Buffer {
     return Buffer.concat([...output, ...(parts.extra === undefined ? [] : parts.extra)]);
 }
 
-function location(sid: string, name: string, rooms: Buffer[], devices: Buffer[], extra: Buffer[] = []): Buffer {
-    return Buffer.concat([
-        wrappedString(2, sid),
-        wrappedString(3, name),
-        ...rooms.map(roomMessage => bytesField(9, roomMessage)),
-        ...devices.map(deviceMessage => bytesField(10, deviceMessage)),
-        ...extra,
-    ]);
+function location(sid: string, name: string, rooms: Buffer[], devices: Buffer[], extra: Buffer[] = [], id?: string): Buffer {
+    const parts: Buffer[] = [];
+    if (id !== undefined) {
+        parts.push(wrappedGuid(1, id));
+    }
+    parts.push(wrappedString(2, sid), wrappedString(3, name));
+    parts.push(...rooms.map(roomMessage => bytesField(9, roomMessage)));
+    parts.push(...devices.map(deviceMessage => bytesField(10, deviceMessage)));
+    return Buffer.concat([...parts, ...extra]);
 }
 
 function structureResponse(locations: Buffer[], wstoken: string, extra: Buffer[] = []): Buffer {
@@ -239,6 +240,7 @@ describe('decodeStructure', () => {
     test('decodes two locations with rooms, devices, MACs and the wstoken', () => {
         const expected: CloudLocation[] = [
             {
+                id: '',
                 sid: 'LOC0000001',
                 name: 'Дом',
                 wstoken: 'ws-token-1',
@@ -291,6 +293,7 @@ describe('decodeStructure', () => {
                 ],
             },
             {
+                id: '',
                 sid: 'LOC0000002',
                 name: 'Дача',
                 wstoken: 'ws-token-1',
@@ -330,6 +333,17 @@ describe('decodeStructure', () => {
         expect(decodeStructure(fixtureBody(), PROFILES)).toEqual(expected);
     });
 
+    test('decodes the location id from its wrapped Guid', () => {
+        const body = structureResponse(
+            [location('LOC0000001', 'Дом', [], [], [], '01990000-0000-7000-8000-000000000001')],
+            'ws'
+        );
+
+        const [home] = decodeStructure(body, PROFILES);
+
+        expect(home.id).toBe('01990000-0000-7000-8000-000000000001');
+    });
+
     test('decodes the room auto control settings distinct from command params', () => {
         const [home] = decodeStructure(fixtureBody(), PROFILES);
 
@@ -359,6 +373,7 @@ describe('decodeStructure', () => {
 
         expect(decodeStructure(body, PROFILES)).toEqual([
             {
+                id: '',
                 sid: 'LOC0000001',
                 name: 'Дом',
                 wstoken: 'ws',

@@ -164,7 +164,6 @@ export class TionCloud {
 
     private profiles = new Map<string, DeviceProfile>();
     private location?: CloudLocation;
-    private locationId?: string;
     private nats?: CloudNats;
     private currentAttempt?: object;
     private dps = new Map<string, Map<string, unknown>>();
@@ -326,7 +325,6 @@ export class TionCloud {
         );
         const locations = decodeStructure(structureBody, this.profiles);
         const location = this.selectLocation(locations);
-        const locationId = readLocationIds(structureBody).get(location.sid);
 
         const attempt = {};
         const nats = this.natsFactory();
@@ -344,7 +342,6 @@ export class TionCloud {
         this.currentAttempt = attempt;
         this.nats = nats;
         this.location = location;
-        this.locationId = locationId;
         this.subscribedSubjects.clear();
 
         this.syncSubscriptions(location, nats);
@@ -540,11 +537,16 @@ export class TionCloud {
     }
 
     private async setAutoControl(params: AutoControlParams): Promise<void> {
+        const location = this.location;
+        if (location === undefined || location.id === '') {
+            const name = location === undefined ? 'the selected location' : `location "${location.name}"`;
+            throw new CloudCommandError(`Cannot disable the room auto mode: ${name} has no id`);
+        }
         const token = await this.auth.ensureFresh();
         const response = await this.transport.unary(
             `${ROOM_WRITER_SERVICE}/${AUTO_CONTROL_METHOD}`,
             encodeAutoControlParams(params),
-            {token, locationId: this.locationId}
+            {token, locationId: location.id}
         );
         checkAutoControlResponse(response);
     }
@@ -1034,107 +1036,3 @@ function readDpId(bytes: Buffer): number | undefined {
     return dpId;
 }
 
-/** Extract each location's id (a .NET Guid) keyed by its sid, for the `locationid` header. */
-function readLocationIds(body: Buffer): Map<string, string> {
-    const ids = new Map<string, string>();
-    const response = new ProtoReader(body);
-    while (!response.atEnd()) {
-        const tag = response.varint();
-        const field = Math.floor(tag / 8);
-        const wireType = tag % 8;
-        if (field === 1 && wireType === WireType.LengthDelimited) {
-            const success = response.message();
-            while (!success.atEnd()) {
-                const locationTag = success.varint();
-                const locationField = Math.floor(locationTag / 8);
-                const locationWire = locationTag % 8;
-                if (locationField === 1 && locationWire === WireType.LengthDelimited) {
-                    const location = success.message();
-                    let id = '';
-                    let sid = '';
-                    while (!location.atEnd()) {
-                        const itemTag = location.varint();
-                        const itemField = Math.floor(itemTag / 8);
-                        const itemWire = itemTag % 8;
-                        if (itemField === 1 && itemWire === WireType.LengthDelimited) {
-                            const guid = firstMessage(location.message());
-                            if (guid !== undefined && id === '') {
-                                id = formatGuid(guid);
-                            }
-                        } else if (itemField === 2 && itemWire === WireType.LengthDelimited) {
-                            const value = firstString(location.message());
-                            if (sid === '') {
-                                sid = value;
-                            }
-                        } else {
-                            location.skipField(itemWire);
-                        }
-                    }
-                    if (sid !== '' && id !== '') {
-                        ids.set(sid, id);
-                    }
-                } else {
-                    success.skipField(locationWire);
-                }
-            }
-        } else {
-            response.skipField(wireType);
-        }
-    }
-    return ids;
-}
-
-/** The field-1 sub-message of a `{Value = 1}` wrapper, if present. */
-function firstMessage(message: ProtoReader): ProtoReader | undefined {
-    while (!message.atEnd()) {
-        const tag = message.varint();
-        const field = Math.floor(tag / 8);
-        const wireType = tag % 8;
-        if (field === 1 && wireType === WireType.LengthDelimited) {
-            return message.message();
-        }
-        message.skipField(wireType);
-    }
-    return undefined;
-}
-
-/** The field-1 string of a `{Value = 1}` wrapper, or ''. */
-function firstString(message: ProtoReader): string {
-    while (!message.atEnd()) {
-        const tag = message.varint();
-        const field = Math.floor(tag / 8);
-        const wireType = tag % 8;
-        if (field === 1 && wireType === WireType.LengthDelimited) {
-            return message.string();
-        }
-        message.skipField(wireType);
-    }
-    return '';
-}
-
-/** Render a .NET Guid message (two little-endian fixed64 fields) as a UUID string. */
-function formatGuid(message: ProtoReader): string {
-    let lo = BigInt(0);
-    let hi = BigInt(0);
-    while (!message.atEnd()) {
-        const tag = message.varint();
-        const field = Math.floor(tag / 8);
-        const wireType = tag % 8;
-        if (field === 1 && wireType === WireType.Fixed64) {
-            lo = message.fixed64();
-        } else if (field === 2 && wireType === WireType.Fixed64) {
-            hi = message.fixed64();
-        } else {
-            message.skipField(wireType);
-        }
-    }
-    const bytes = Buffer.alloc(16);
-    bytes.writeBigUInt64LE(lo, 0);
-    bytes.writeBigUInt64LE(hi, 8);
-    const timeLow = bytes.readUInt32LE(0).toString(16).padStart(8, '0');
-    const timeMid = bytes.readUInt16LE(4).toString(16).padStart(4, '0');
-    const timeHigh = bytes.readUInt16LE(6).toString(16).padStart(4, '0');
-    const clockSeq = bytes.readUInt16BE(8).toString(16).padStart(4, '0');
-    const node = bytes.subarray(10, 16).toString('hex');
-    return `${timeLow}-${timeMid}-${timeHigh}-${clockSeq}-${node}`;
-}
