@@ -33,8 +33,9 @@ describe('encodeDatapointValue', () => {
         expect(hex(encodeDatapointValue(speed, 3))).toBe('1003408c015001');
     });
 
-    it('encodes a negative int64 as a ten-byte two-complement varint', () => {
+    it('encodes a negative int64 as a ten-byte two-complement varint, as the reference encode_int64 does', () => {
         const rssi = spec(17, 'rssi_1', DPType.Value, {min: -150, max: 150, scale: 0});
+        // The reference encodes a plain two's-complement int64, not zigzag, so -70 is sign-extended to ten bytes.
         expect(hex(encodeDatapointValue(rssi, -70))).toBe('10baffffffffffffffff0140115001');
     });
 

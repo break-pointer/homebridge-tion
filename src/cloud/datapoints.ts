@@ -5,9 +5,12 @@
  * the wire a datapoint travels as a `DPValue` message of the
  * `iot.device.messaging` package:
  *
- *   DPValue { bool value = 1 | sint64 value = 2 | enum value = 3 |
- *             string value = 4 | bytes value = 5 | flags value = 6 |
- *             float value = 7; int32 dp_id = 8; int32 valid = 10 }
+ *   DPValue { bool value = 1 |
+ *             int64 value = 2 (two's-complement varint; the reference's
+ *             get_sint64 is a two's-complement decoder, not zigzag) |
+ *             enum value = 3 | string value = 4 | bytes value = 5 |
+ *             flags value = 6 | float value = 7; int32 dp_id = 8;
+ *             int32 valid = 10 }
  *
  * The value member is numbered exactly like `DPType` (bool 1, value 2, enum 3,
  * string 4, raw 5, flags 6, float 7), so the profile type selects the field.

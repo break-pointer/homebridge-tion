@@ -1,4 +1,11 @@
+import {transferableAbortController} from 'util';
 import {GrpcError, GrpcTransportError, GrpcWebTransport} from '../../src/cloud/transport';
+
+// Jest 26's node environment does not forward AbortController from the Node realm, though Node >= 18
+// exposes it globally. The polyfill is test-only: production code uses the native global.
+if (typeof (global as any).AbortController === 'undefined') {
+    (global as any).AbortController = transferableAbortController().constructor;
+}
 
 const BASE_URL = 'https://api-v4.magicair.tion.ru:5000';
 const METHOD = 'api.v1.user.account.AccountService/GetToken';
@@ -64,7 +71,7 @@ function makeFetch(response: Response | (() => Response)): {fetchImpl: typeof fe
 
 function makeTransport(
     response: Response | (() => Response),
-    options: {baseUrl?: string; now?: () => number} = {}
+    options: {baseUrl?: string; now?: () => number; timeoutMs?: number} = {}
 ): {transport: GrpcWebTransport; calls: FetchCall[]} {
     const fake = makeFetch(response);
     return {transport: new GrpcWebTransport({...options, fetchImpl: fake.fetchImpl}), calls: fake.calls};
@@ -222,6 +229,40 @@ describe('response', () => {
         const transport = new GrpcWebTransport({fetchImpl});
 
         await expect(transport.unary(METHOD, Buffer.alloc(0))).rejects.toBeInstanceOf(GrpcTransportError);
+    });
+});
+
+describe('request timeout', () => {
+    function hangingFetch(): jest.Mock<Promise<Response>, [any, RequestInit?]> {
+        return jest.fn(
+            (_url: any, init?: RequestInit): Promise<Response> =>
+                new Promise<Response>((_resolve, reject) => {
+                    const signal = init === undefined ? undefined : init.signal;
+                    if (signal === undefined || signal === null) {
+                        return;
+                    }
+                    signal.addEventListener('abort', () => reject(new Error('aborted')));
+                })
+        );
+    }
+
+    test('aborts a hung request and rejects with the configured timeout', async () => {
+        const fetchImpl = hangingFetch();
+        const transport = new GrpcWebTransport({
+            fetchImpl: fetchImpl as unknown as typeof fetch,
+            timeoutMs: 15,
+        });
+
+        const error = await transport.unary(METHOD, Buffer.alloc(0)).catch(caught => caught);
+
+        expect(error).toBeInstanceOf(GrpcTransportError);
+        expect(error.message).toContain('timed out after 15 ms');
+    });
+
+    test('still resolves a fast response when a timeout is configured', async () => {
+        const {transport} = makeTransport(grpcResponse([OK]), {timeoutMs: 1000});
+
+        await expect(transport.unary(METHOD, Buffer.alloc(0))).resolves.toEqual(Buffer.alloc(0));
     });
 });
 

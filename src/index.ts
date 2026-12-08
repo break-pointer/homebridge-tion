@@ -39,7 +39,7 @@ export function createBackend(config: ITionPlatformConfig, log: ILog, persistPat
                 timeoutMs: config.requestTimeout,
             });
         case 'cloud': {
-            const grpc = new GrpcWebTransport();
+            const grpc = new GrpcWebTransport({timeoutMs: config.requestTimeout});
             const auth = new TionAuth({transport: grpc, bundlePath: cloudBundlePath(persistPath), log});
             return new CloudBackend({
                 log,

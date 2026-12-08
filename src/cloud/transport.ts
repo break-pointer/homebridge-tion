@@ -9,6 +9,7 @@
  */
 
 const DEFAULT_BASE_URL = 'https://api-v4.magicair.tion.ru:5000';
+const DEFAULT_TIMEOUT_MS = 30000;
 const FRAME_HEADER_SIZE = 5;
 const TRAILER_FLAG = 0x80;
 const MAX_FRAME_LENGTH = 0xffffffff;
@@ -43,6 +44,8 @@ export interface GrpcWebTransportOptions {
      * reports server time verbatim from response headers and does not need it.
      */
     now?: () => number;
+    /** Per-request timeout in milliseconds; defaults to 30000. */
+    timeoutMs?: number;
 }
 
 // tslint:disable-next-line:interface-name
@@ -54,12 +57,14 @@ export interface UnaryOptions {
 export class GrpcWebTransport {
     private readonly baseUrl: string;
     private readonly fetchImpl: typeof fetch;
+    private readonly timeoutMs: number;
     private serverTime?: number;
 
     public constructor(options: GrpcWebTransportOptions = {}) {
         const baseUrl = options.baseUrl === undefined ? DEFAULT_BASE_URL : options.baseUrl;
         this.baseUrl = baseUrl.replace(/\/+$/, '');
         this.fetchImpl = options.fetchImpl === undefined ? fetch : options.fetchImpl;
+        this.timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs;
     }
 
     /**
@@ -83,24 +88,42 @@ export class GrpcWebTransport {
 
         const path = method.replace(/^\/+/, '');
         const url = `${this.baseUrl}/${path}`;
-        let response: Response;
-        try {
-            response = await this.fetchImpl(url, {method: 'POST', headers, body: frameRequest(request)});
-        } catch (error) {
-            throw new GrpcTransportError(`gRPC-Web request ${path} failed: ${describeError(error)}`);
-        }
-        if (!response.ok) {
-            throw new GrpcTransportError(`gRPC-Web request ${path} failed with HTTP ${response.status}`);
+        const body = frameRequest(request);
+        const controller = new AbortController();
+        let timedOut = false;
+        const timer = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+        }, this.timeoutMs);
+        if (typeof timer.unref === 'function') {
+            timer.unref();
         }
 
-        this.captureServerTime(response.headers);
-        let raw: ArrayBuffer;
         try {
-            raw = await response.arrayBuffer();
-        } catch (error) {
-            throw new GrpcTransportError(`gRPC-Web response ${path} could not be read: ${describeError(error)}`);
+            let response: Response;
+            try {
+                response = await this.fetchImpl(url, {method: 'POST', headers, body, signal: controller.signal});
+            } catch (error) {
+                if (timedOut) {
+                    throw new GrpcTransportError(`gRPC-Web request ${path} timed out after ${this.timeoutMs} ms`);
+                }
+                throw new GrpcTransportError(`gRPC-Web request ${path} failed: ${describeError(error)}`);
+            }
+            if (!response.ok) {
+                throw new GrpcTransportError(`gRPC-Web request ${path} failed with HTTP ${response.status}`);
+            }
+
+            this.captureServerTime(response.headers);
+            let raw: ArrayBuffer;
+            try {
+                raw = await response.arrayBuffer();
+            } catch (error) {
+                throw new GrpcTransportError(`gRPC-Web response ${path} could not be read: ${describeError(error)}`);
+            }
+            return parseResponse(Buffer.from(raw));
+        } finally {
+            clearTimeout(timer);
         }
-        return parseResponse(Buffer.from(raw));
     }
 
     /** Latest server clock reading (milliseconds), taken from a response header. */
