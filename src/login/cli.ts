@@ -26,6 +26,8 @@ export const DEFAULT_SITEKEY = 'ysc1_1957yv82UnvMkTSRqfnjpTYhNHo8TUSsbhbHdZCrb4b
 
 const DEFAULT_PORT = 80;
 const CAPTCHA_TIMEOUT_MS = 5 * 60 * 1000;
+export const EMAIL_CODE_TIMEOUT_MS = 5 * 60 * 1000;
+const EMAIL_CODE_TIMEOUT_MESSAGE = 'Timed out waiting for the e-mail code; run tion-login again';
 const LOCATION_METHOD = 'api.v1.scheme.location.LocationServiceReader/GetFullStructureLocations';
 
 const USAGE = `Usage: tion-login [options]
@@ -71,6 +73,8 @@ export interface LoginDeps {
     savePath: string;
     log: (line: string) => void;
     now: () => Date;
+    /** E-mail code wait; defaults to `EMAIL_CODE_TIMEOUT_MS`. */
+    emailCodeTimeoutMs?: number;
 }
 
 /** Homebridge stores its persisted data under `~/.homebridge/persist`. */
@@ -141,6 +145,29 @@ export function resolveBundlePath(options: LoginCliOptions): string {
     return options.out === undefined ? cloudBundlePath(options.persistPath) : options.out;
 }
 
+/**
+ * Reject after `ms` unless `promise` settles first. The timer never keeps the
+ * process alive, so a resolved login cannot be held open by a pending clock.
+ */
+export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(message)), ms);
+        if (typeof timer.unref === 'function') {
+            timer.unref();
+        }
+        promise.then(
+            value => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            error => {
+                clearTimeout(timer);
+                reject(error);
+            }
+        );
+    });
+}
+
 async function login(options: LoginCliOptions, deps: LoginDeps): Promise<number> {
     const email = options.email === undefined ? await deps.prompt('Tion account email: ') : options.email;
 
@@ -151,7 +178,11 @@ async function login(options: LoginCliOptions, deps: LoginDeps): Promise<number>
     const captchaToken = await deps.captchaToken({port: options.port, siteKey: options.sitekey});
     const confirmation = await deps.auth.getConfirmationCode(email, password, captchaToken);
 
-    const emailCode = await deps.prompt('E-mail code: ');
+    const emailCode = await withTimeout(
+        deps.prompt('E-mail code: '),
+        deps.emailCodeTimeoutMs === undefined ? EMAIL_CODE_TIMEOUT_MS : deps.emailCodeTimeoutMs,
+        EMAIL_CODE_TIMEOUT_MESSAGE
+    );
     const loginToken = await deps.auth.checkConfirmationCode(
         emailCode,
         confirmation.emailToken,
@@ -190,6 +221,22 @@ async function login(options: LoginCliOptions, deps: LoginDeps): Promise<number>
     return 0;
 }
 
+/** Run one parsed login attempt; shared by `runLogin` and the bin entry point. */
+export async function runLoginWithOptions(options: LoginCliOptions, deps: LoginDeps): Promise<number> {
+    if (options.port !== DEFAULT_PORT) {
+        deps.log(ORIGIN_WARNING);
+    }
+
+    try {
+        return await login(options, deps);
+    } catch (error) {
+        // Any login/validation failure ends the attempt: never retry the
+        // password (account lockout risk) and never re-request the e-mail code.
+        deps.log(asError(error).message);
+        return 1;
+    }
+}
+
 export async function runLogin(argv: string[], deps: LoginDeps): Promise<number> {
     if (argv.indexOf('--help') >= 0 || argv.indexOf('-h') >= 0) {
         deps.log(USAGE);
@@ -205,18 +252,7 @@ export async function runLogin(argv: string[], deps: LoginDeps): Promise<number>
         return 2;
     }
 
-    if (options.port !== DEFAULT_PORT) {
-        deps.log(ORIGIN_WARNING);
-    }
-
-    try {
-        return await login(options, deps);
-    } catch (error) {
-        // Any login/validation failure ends the attempt: never retry the
-        // password (account lockout risk) and never re-request the e-mail code.
-        deps.log(`Error: ${asError(error).message}`);
-        return 1;
-    }
+    return runLoginWithOptions(options, deps);
 }
 
 function silentLogger(): ILog {
@@ -329,9 +365,10 @@ function main(): void {
     // The plugin reads the bundle from Homebridge's `user.persistPath()`,
     // which defaults to `~/.homebridge/persist`; `--out` overrides it.
     const savePath = resolveBundlePath(options);
+    const transport = new GrpcWebTransport();
     const deps: LoginDeps = {
         auth: new TionAuth({
-            transport: new GrpcWebTransport(),
+            transport,
             bundlePath: savePath,
             log: silentLogger(),
         }),
@@ -339,7 +376,7 @@ function main(): void {
         stdin: readStdin,
         captchaToken: captchaFromBrowser(),
         verifyStructure: async accessToken => {
-            const body = await new GrpcWebTransport().unary(LOCATION_METHOD, Buffer.alloc(0), {token: accessToken});
+            const body = await transport.unary(LOCATION_METHOD, Buffer.alloc(0), {token: accessToken});
             return decodeStructure(body);
         },
         savePath,
@@ -347,7 +384,7 @@ function main(): void {
         now: () => new Date(),
     };
 
-    runLogin(argv, deps).then(
+    runLoginWithOptions(options, deps).then(
         code => {
             process.exitCode = code;
         },

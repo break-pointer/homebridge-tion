@@ -46,10 +46,10 @@ export function createCaptchaServer(options: CaptchaServerOptions): CaptchaServe
 
     const server = createServer((request, response) => {
         handle(request, response).catch(() => {
-            if (!response.headersSent) {
+            if (!response.headersSent && !response.destroyed) {
                 response.writeHead(500, {'content-type': 'text/plain; charset=utf-8'});
+                response.end('Internal error');
             }
-            response.end('Internal error');
         });
     });
 
@@ -64,6 +64,9 @@ export function createCaptchaServer(options: CaptchaServerOptions): CaptchaServe
 
         if (method === 'GET' && path === '/') {
             const body = captchaPage(options.siteKey);
+            if (response.headersSent || response.destroyed) {
+                return;
+            }
             response.writeHead(200, {
                 'content-type': 'text/html; charset=utf-8',
                 'content-length': Buffer.byteLength(body),
@@ -77,7 +80,18 @@ export function createCaptchaServer(options: CaptchaServerOptions): CaptchaServe
                 respondNoContent(response);
                 return;
             }
-            const token = await readToken(request);
+            let body: {raw: string; tooLarge: boolean};
+            try {
+                body = await readBody(request);
+            } catch {
+                respondBadRequest(response);
+                return;
+            }
+            if (body.tooLarge) {
+                respondTooLarge(response);
+                return;
+            }
+            const token = parseToken(body.raw);
             if (token === undefined) {
                 respondBadRequest(response);
                 return;
@@ -87,6 +101,9 @@ export function createCaptchaServer(options: CaptchaServerOptions): CaptchaServe
                 return;
             }
             accepted = true;
+            if (response.headersSent || response.destroyed) {
+                return;
+            }
             response.writeHead(204);
             response.end(() => {
                 try {
@@ -100,17 +117,10 @@ export function createCaptchaServer(options: CaptchaServerOptions): CaptchaServe
             return;
         }
 
-        response.writeHead(404, {'content-type': 'text/plain; charset=utf-8'});
-        response.end('Not found');
+        respondNotFound(response);
     }
 
-    async function readToken(request: IncomingMessage): Promise<string | undefined> {
-        let raw: string;
-        try {
-            raw = await readBody(request);
-        } catch {
-            return undefined;
-        }
+    function parseToken(raw: string): string | undefined {
         let value: unknown;
         try {
             value = JSON.parse(raw);
@@ -165,30 +175,59 @@ export function createCaptchaServer(options: CaptchaServerOptions): CaptchaServe
     return {listen, close};
 }
 
-function readBody(request: IncomingMessage): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
+function readBody(request: IncomingMessage): Promise<{raw: string; tooLarge: boolean}> {
+    return new Promise<{raw: string; tooLarge: boolean}>((resolve, reject) => {
         const chunks: Buffer[] = [];
         let size = 0;
+        let tooLarge = false;
         request.on('data', (chunk: Buffer) => {
             size += chunk.length;
             if (size > MAX_BODY_BYTES) {
-                reject(new Error('Captcha request body is too large'));
-                request.destroy();
+                // Keep draining the request so the 413 response can be written
+                // to a live socket; the oversized payload is not retained.
+                tooLarge = true;
+                chunks.length = 0;
                 return;
             }
-            chunks.push(chunk);
+            if (!tooLarge) {
+                chunks.push(chunk);
+            }
         });
-        request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        request.on('end', () => {
+            resolve({raw: tooLarge ? '' : Buffer.concat(chunks).toString('utf8'), tooLarge});
+        });
         request.on('error', reject);
     });
 }
 
+function canRespond(response: ServerResponse): boolean {
+    return !response.headersSent && !response.destroyed;
+}
+
 function respondNoContent(response: ServerResponse): void {
+    if (!canRespond(response)) {
+        return;
+    }
     response.writeHead(204);
     response.end();
 }
 
 function respondBadRequest(response: ServerResponse): void {
-    response.writeHead(400, {'content-type': 'text/plain; charset=utf-8'});
-    response.end('Bad request');
+    respond(response, 400, 'Bad request');
+}
+
+function respondTooLarge(response: ServerResponse): void {
+    respond(response, 413, 'Payload too large');
+}
+
+function respondNotFound(response: ServerResponse): void {
+    respond(response, 404, 'Not found');
+}
+
+function respond(response: ServerResponse, status: number, body: string): void {
+    if (!canRespond(response)) {
+        return;
+    }
+    response.writeHead(status, {'content-type': 'text/plain; charset=utf-8'});
+    response.end(body);
 }
