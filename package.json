@@ -4,7 +4,8 @@
   "description": "Homebridge plugin to control Tion breezers",
   "main": "./dist/index.js",
   "bin": {
-    "tion-local-hash": "dist/login/hash-cli.js"
+    "tion-local-hash": "dist/login/hash-cli.js",
+    "tion-login": "dist/login/cli.js"
   },
   "config": {
     "ghooks": {
@@ -25,7 +26,7 @@
     "prettier": "prettier --write --config ./.prettierrc src/**/*.ts",
     "test": "jest",
     "build": "ttsc",
-    "postbuild": "node -e \"require('fs').chmodSync('dist/login/hash-cli.js', 0o755)\"",
+    "postbuild": "node -e \"for (const f of ['dist/login/hash-cli.js','dist/login/cli.js']) require('fs').chmodSync(f, 0o755)\"",
     "preversion": "npm run type-check && npm run lint && npm run test && npm run build",
     "postversion": "git push && git push --tags"
   },

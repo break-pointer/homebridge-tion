@@ -1,0 +1,363 @@
+#!/usr/bin/env node
+/**
+ * `tion-login` - link a Tion MagicAir 4 account to the Homebridge plugin.
+ *
+ * The helper walks the password -> SmartCaptcha -> e-mail code -> device key
+ * login chain, validates the account with `GetFullStructureLocations`, and
+ * writes the version-2 token bundle the cloud backend reads. Passwords and
+ * tokens are never logged.
+ */
+
+import * as os from 'os';
+import * as path from 'path';
+import readline from 'readline';
+
+import {TionAuth, TokenBundle} from '../cloud/auth';
+import {cloudBundlePath} from '../cloud/bundle';
+import {DeviceKey, generateDeviceKey} from '../cloud/device_key';
+import {CloudLocation, decodeStructure} from '../cloud/structure';
+import {GrpcWebTransport} from '../cloud/transport';
+import {ILog} from '../homebridge/framework';
+import {CaptchaServer, createCaptchaServer} from './server';
+
+// Public SmartCaptcha site key shipped by the MIT-licensed reference client
+// `vaproloff/tion_home_assistant` 2026.11.0 (captcha.html).
+export const DEFAULT_SITEKEY = 'ysc1_1957yv82UnvMkTSRqfnjpTYhNHo8TUSsbhbHdZCrb4b4a76f';
+
+const DEFAULT_PORT = 80;
+const CAPTCHA_TIMEOUT_MS = 5 * 60 * 1000;
+const LOCATION_METHOD = 'api.v1.scheme.location.LocationServiceReader/GetFullStructureLocations';
+
+const USAGE = `Usage: tion-login [options]
+
+Options:
+  --email <address>      Tion account e-mail; prompted when omitted
+  --persist-path <dir>   Homebridge persist directory
+                         (default: ~/.homebridge/persist)
+  --out <file>           Write the bundle to this exact file instead of
+                         <persist-path>/homebridge-tion.auth.v2.json
+  --port <number>        Local port for the captcha page (default: 80)
+  --sitekey <key>        SmartCaptcha site key (default: the public Tion key)
+  --password-stdin       Read the password from stdin instead of prompting
+  --help                 Show this help
+
+Open http://localhost:<port>/ on the machine running this helper. Tion checks
+the captcha origin, so a port other than 80 may be rejected: use --port 80, or
+run the helper on the Homebridge host and forward local port 80 with an SSH
+tunnel. The bundle defaults to Homebridge's persist directory because that is
+what the plugin reads through user.persistPath().`;
+
+const ORIGIN_WARNING =
+    'Warning: Tion checks the captcha origin and may reject a non-80 port. ' +
+    'Use --port 80, or run with an SSH tunnel so the browser reaches localhost:80.';
+
+// tslint:disable-next-line:interface-name
+export interface LoginCliOptions {
+    email?: string;
+    persistPath: string;
+    out?: string;
+    port: number;
+    sitekey: string;
+    passwordStdin: boolean;
+}
+
+// tslint:disable-next-line:interface-name
+export interface LoginDeps {
+    auth: Pick<TionAuth, 'getConfirmationCode' | 'checkConfirmationCode' | 'getToken' | 'save'>;
+    prompt: (question: string, hidden?: boolean) => Promise<string>;
+    stdin: () => Promise<string>;
+    captchaToken: (options: {port: number; siteKey: string}) => Promise<string>;
+    verifyStructure: (accessToken: string) => Promise<CloudLocation[]>;
+    savePath: string;
+    log: (line: string) => void;
+    now: () => Date;
+}
+
+/** Homebridge stores its persisted data under `~/.homebridge/persist`. */
+function defaultPersistPath(): string {
+    return path.join(os.homedir(), '.homebridge', 'persist');
+}
+
+function asError(error: unknown): Error {
+    return error instanceof Error ? error : new Error(String(error));
+}
+
+function requireValue(argv: string[], index: number, flag: string): string {
+    const value = argv[index];
+    if (value === undefined || value.length === 0) {
+        throw new Error(`Missing value for ${flag}`);
+    }
+    return value;
+}
+
+function parsePort(value: string): number {
+    if (!/^\d+$/.test(value)) {
+        throw new Error(`Invalid port: ${value}`);
+    }
+    const port = Number(value);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+        throw new Error(`Invalid port: ${value}`);
+    }
+    return port;
+}
+
+export function parseLoginArgs(argv: string[]): LoginCliOptions {
+    const options: LoginCliOptions = {
+        persistPath: defaultPersistPath(),
+        port: DEFAULT_PORT,
+        sitekey: DEFAULT_SITEKEY,
+        passwordStdin: false,
+    };
+    for (let index = 0; index < argv.length; index++) {
+        const flag = argv[index];
+        switch (flag) {
+            case '--email':
+                options.email = requireValue(argv, ++index, flag);
+                break;
+            case '--persist-path':
+                options.persistPath = requireValue(argv, ++index, flag);
+                break;
+            case '--out':
+                options.out = requireValue(argv, ++index, flag);
+                break;
+            case '--port':
+                options.port = parsePort(requireValue(argv, ++index, flag));
+                break;
+            case '--sitekey':
+                options.sitekey = requireValue(argv, ++index, flag);
+                break;
+            case '--password-stdin':
+                options.passwordStdin = true;
+                break;
+            default:
+                throw new Error(`Unknown option: ${flag}`);
+        }
+    }
+    return options;
+}
+
+/** `--out` wins; otherwise use the bundle filename inside the persist directory. */
+export function resolveBundlePath(options: LoginCliOptions): string {
+    return options.out === undefined ? cloudBundlePath(options.persistPath) : options.out;
+}
+
+async function login(options: LoginCliOptions, deps: LoginDeps): Promise<number> {
+    const email = options.email === undefined ? await deps.prompt('Tion account email: ') : options.email;
+
+    const password = options.passwordStdin
+        ? (await deps.stdin()).replace(/\r?\n$/, '')
+        : await deps.prompt('Password: ', true);
+
+    const captchaToken = await deps.captchaToken({port: options.port, siteKey: options.sitekey});
+    const confirmation = await deps.auth.getConfirmationCode(email, password, captchaToken);
+
+    const emailCode = await deps.prompt('E-mail code: ');
+    const loginToken = await deps.auth.checkConfirmationCode(
+        emailCode,
+        confirmation.emailToken,
+        confirmation.emailVerifier
+    );
+
+    const deviceKey = generateDeviceKey();
+    const tokens = await deps.auth.getToken(
+        loginToken.loginToken,
+        loginToken.verifier,
+        new DeviceKey(deviceKey.privateKeyPem)
+    );
+
+    const locations = await deps.verifyStructure(tokens.accessToken);
+
+    const bundle: TokenBundle = {
+        version: 2,
+        userName: email,
+        accessToken: tokens.accessToken,
+        renewSessionToken: tokens.renewSessionToken,
+        accessExpiresAt: tokens.accessExpiresAt,
+        refreshExpiresAt: tokens.refreshExpiresAt,
+        deviceKeyPem: deviceKey.privateKeyPem,
+        savedAt: deps.now().toISOString(),
+    };
+    await deps.auth.save(bundle);
+
+    deps.log(`Account: ${email}`);
+    for (const location of locations) {
+        deps.log(`Location: ${location.name}`);
+        for (const device of location.devices) {
+            deps.log(`  Device: ${device.name}`);
+        }
+    }
+    deps.log(`Saved the Tion session to ${deps.savePath}`);
+    return 0;
+}
+
+export async function runLogin(argv: string[], deps: LoginDeps): Promise<number> {
+    if (argv.indexOf('--help') >= 0 || argv.indexOf('-h') >= 0) {
+        deps.log(USAGE);
+        return 0;
+    }
+
+    let options: LoginCliOptions;
+    try {
+        options = parseLoginArgs(argv);
+    } catch (error) {
+        deps.log(`Error: ${asError(error).message}`);
+        deps.log(USAGE);
+        return 2;
+    }
+
+    if (options.port !== DEFAULT_PORT) {
+        deps.log(ORIGIN_WARNING);
+    }
+
+    try {
+        return await login(options, deps);
+    } catch (error) {
+        // Any login/validation failure ends the attempt: never retry the
+        // password (account lockout risk) and never re-request the e-mail code.
+        deps.log(`Error: ${asError(error).message}`);
+        return 1;
+    }
+}
+
+function silentLogger(): ILog {
+    const noop = (): void => undefined;
+    return Object.assign(noop, {
+        debug: noop,
+        info: noop,
+        warn: noop,
+        error: noop,
+        log: noop,
+    }) as ILog;
+}
+
+function promptUser(question: string, hidden?: boolean): Promise<string> {
+    return new Promise(resolve => {
+        const rl = readline.createInterface({input: process.stdin, output: process.stdout});
+        if (hidden) {
+            // Redraw only the question on every readline refresh so typed characters stay hidden.
+            (rl as any)._writeToOutput = (text: string) => {
+                if (typeof text === 'string' && text.indexOf(question) === 0) {
+                    process.stdout.write(question);
+                }
+            };
+        }
+        rl.question(question, answer => {
+            rl.close();
+            if (hidden) {
+                process.stdout.write('\n');
+            }
+            resolve(answer);
+        });
+    });
+}
+
+function readStdin(): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        process.stdin.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+        process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        process.stdin.on('error', reject);
+    });
+}
+
+/** Start the one-shot captcha server, print its URL and wait for the token. */
+function captchaFromBrowser(): (options: {port: number; siteKey: string}) => Promise<string> {
+    return options =>
+        new Promise<string>((resolve, reject) => {
+            let settled = false;
+            let server: CaptchaServer | undefined;
+
+            const timer = setTimeout(() => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                if (server !== undefined) {
+                    void server.close();
+                }
+                reject(new Error('Timed out waiting for the SmartCaptcha token (5 minutes)'));
+            }, CAPTCHA_TIMEOUT_MS);
+
+            server = createCaptchaServer({
+                port: options.port,
+                siteKey: options.siteKey,
+                onToken: token => {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    clearTimeout(timer);
+                    if (server !== undefined) {
+                        void server.close();
+                    }
+                    resolve(token);
+                },
+            });
+
+            server.listen().then(
+                port => {
+                    process.stdout.write(`Open http://localhost:${port}/ in a browser on this machine.\n`);
+                },
+                error => {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    clearTimeout(timer);
+                    reject(asError(error));
+                }
+            );
+        });
+}
+
+function main(): void {
+    const argv = process.argv.slice(2);
+    if (argv.indexOf('--help') >= 0 || argv.indexOf('-h') >= 0) {
+        process.stdout.write(`${USAGE}\n`);
+        return;
+    }
+
+    let options: LoginCliOptions;
+    try {
+        options = parseLoginArgs(argv);
+    } catch (error) {
+        process.stdout.write(`Error: ${asError(error).message}\n${USAGE}\n`);
+        process.exitCode = 2;
+        return;
+    }
+
+    // The plugin reads the bundle from Homebridge's `user.persistPath()`,
+    // which defaults to `~/.homebridge/persist`; `--out` overrides it.
+    const savePath = resolveBundlePath(options);
+    const deps: LoginDeps = {
+        auth: new TionAuth({
+            transport: new GrpcWebTransport(),
+            bundlePath: savePath,
+            log: silentLogger(),
+        }),
+        prompt: promptUser,
+        stdin: readStdin,
+        captchaToken: captchaFromBrowser(),
+        verifyStructure: async accessToken => {
+            const body = await new GrpcWebTransport().unary(LOCATION_METHOD, Buffer.alloc(0), {token: accessToken});
+            return decodeStructure(body);
+        },
+        savePath,
+        log: line => process.stdout.write(`${line}\n`),
+        now: () => new Date(),
+    };
+
+    runLogin(argv, deps).then(
+        code => {
+            process.exitCode = code;
+        },
+        error => {
+            process.stderr.write(`Error: ${asError(error).message}\n`);
+            process.exitCode = 1;
+        }
+    );
+}
+
+if (require.main === module) {
+    main();
+}
