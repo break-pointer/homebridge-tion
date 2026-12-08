@@ -1,8 +1,16 @@
 import * as path from 'path';
+import {PassThrough} from 'stream';
+import * as vm from 'vm';
 
 import {DeviceKey} from '../../src/cloud/device_key';
 import {CloudLocation} from '../../src/cloud/structure';
-import {LoginDeps, parseLoginArgs, resolveBundlePath, runLogin} from '../../src/login/cli';
+import {LoginDeps, parseLoginArgs, promptUser, resolveBundlePath, runLogin} from '../../src/login/cli';
+
+// Jest 26's node environment does not expose Node's AbortController; pull the
+// host implementation into the sandbox so the CLI runs with its real signal.
+if (typeof (global as any).AbortController === 'undefined') {
+    (global as any).AbortController = vm.runInThisContext('AbortController');
+}
 
 const EMAIL = 'user@example.com';
 const PASSWORD = 'correct-horse-battery-staple';
@@ -164,5 +172,20 @@ describe('tion-login CLI', () => {
         const errorDeps = makeDeps();
         expect(await runLogin(['--bogus'], errorDeps)).toBe(2);
         expect(errorDeps.lines.join('\n')).toContain('Unknown option');
+    });
+
+    test('promptUser rejects on abort and detaches its readline listener', async () => {
+        const input = new PassThrough();
+        const output = new PassThrough();
+        const before = input.listenerCount('data');
+        const controller = new AbortController();
+        const message = 'Timed out waiting for the e-mail code; run tion-login again';
+
+        const answer = promptUser('Code: ', false, controller.signal, input, output);
+        setTimeout(() => controller.abort(new Error(message)), 5);
+
+        await expect(answer).rejects.toThrow(message);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(input.listenerCount('data')).toBe(before);
     });
 });

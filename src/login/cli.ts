@@ -26,7 +26,10 @@ export const DEFAULT_SITEKEY = 'ysc1_1957yv82UnvMkTSRqfnjpTYhNHo8TUSsbhbHdZCrb4b
 
 const DEFAULT_PORT = 80;
 const CAPTCHA_TIMEOUT_MS = 5 * 60 * 1000;
+const LOGIN_PROMPT_TIMEOUT_MS = 5 * 60 * 1000;
 export const EMAIL_CODE_TIMEOUT_MS = 5 * 60 * 1000;
+const EMAIL_TIMEOUT_MESSAGE = 'Timed out waiting for the Tion account email; run tion-login again';
+const PASSWORD_TIMEOUT_MESSAGE = 'Timed out waiting for the password; run tion-login again';
 const EMAIL_CODE_TIMEOUT_MESSAGE = 'Timed out waiting for the e-mail code; run tion-login again';
 const LOCATION_METHOD = 'api.v1.scheme.location.LocationServiceReader/GetFullStructureLocations';
 
@@ -66,7 +69,7 @@ export interface LoginCliOptions {
 // tslint:disable-next-line:interface-name
 export interface LoginDeps {
     auth: Pick<TionAuth, 'getConfirmationCode' | 'checkConfirmationCode' | 'getToken' | 'save'>;
-    prompt: (question: string, hidden?: boolean) => Promise<string>;
+    prompt: (question: string, hidden?: boolean, signal?: AbortSignal) => Promise<string>;
     stdin: () => Promise<string>;
     captchaToken: (options: {port: number; siteKey: string}) => Promise<string>;
     verifyStructure: (accessToken: string) => Promise<CloudLocation[]>;
@@ -148,19 +151,35 @@ export function resolveBundlePath(options: LoginCliOptions): string {
 /**
  * Reject after `ms` unless `promise` settles first. The timer never keeps the
  * process alive, so a resolved login cannot be held open by a pending clock.
+ * `onTimeout` runs before the rejection so callers can cancel their work.
  */
-export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number, message: string, onTimeout?: () => void): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(message)), ms);
+        let settled = false;
+        const timer = setTimeout(() => {
+            settled = true;
+            if (onTimeout !== undefined) {
+                onTimeout();
+            }
+            reject(new Error(message));
+        }, ms);
         if (typeof timer.unref === 'function') {
             timer.unref();
         }
         promise.then(
             value => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
                 clearTimeout(timer);
                 resolve(value);
             },
             error => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
                 clearTimeout(timer);
                 reject(error);
             }
@@ -168,19 +187,48 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
     });
 }
 
+/**
+ * Prompt the user with a bounded wait. When the timer fires the abort signal
+ * closes the readline interface, so the prompt cannot keep the process alive.
+ */
+function promptWithTimeout(
+    prompt: LoginDeps['prompt'],
+    question: string,
+    hidden: boolean | undefined,
+    ms: number,
+    message: string
+): Promise<string> {
+    const controller = new AbortController();
+    return withTimeout(prompt(question, hidden, controller.signal), ms, message, () =>
+        controller.abort(new Error(message))
+    );
+}
+
 async function login(options: LoginCliOptions, deps: LoginDeps): Promise<number> {
-    const email = options.email === undefined ? await deps.prompt('Tion account email: ') : options.email;
+    const email =
+        options.email === undefined
+            ? await promptWithTimeout(
+                  deps.prompt,
+                  'Tion account email: ',
+                  undefined,
+                  LOGIN_PROMPT_TIMEOUT_MS,
+                  EMAIL_TIMEOUT_MESSAGE
+              )
+            : options.email;
 
     const password = options.passwordStdin
         ? (await deps.stdin()).replace(/\r?\n$/, '')
-        : await deps.prompt('Password: ', true);
+        : await promptWithTimeout(deps.prompt, 'Password: ', true, LOGIN_PROMPT_TIMEOUT_MS, PASSWORD_TIMEOUT_MESSAGE);
 
     const captchaToken = await deps.captchaToken({port: options.port, siteKey: options.sitekey});
     const confirmation = await deps.auth.getConfirmationCode(email, password, captchaToken);
 
-    const emailCode = await withTimeout(
-        deps.prompt('E-mail code: '),
-        deps.emailCodeTimeoutMs === undefined ? EMAIL_CODE_TIMEOUT_MS : deps.emailCodeTimeoutMs,
+    const emailCodeMs = deps.emailCodeTimeoutMs === undefined ? EMAIL_CODE_TIMEOUT_MS : deps.emailCodeTimeoutMs;
+    const emailCode = await promptWithTimeout(
+        deps.prompt,
+        'E-mail code: ',
+        undefined,
+        emailCodeMs,
         EMAIL_CODE_TIMEOUT_MESSAGE
     );
     const loginToken = await deps.auth.checkConfirmationCode(
@@ -266,21 +314,63 @@ function silentLogger(): ILog {
     }) as ILog;
 }
 
-function promptUser(question: string, hidden?: boolean): Promise<string> {
-    return new Promise(resolve => {
-        const rl = readline.createInterface({input: process.stdin, output: process.stdout});
+/**
+ * Read one answer from `input`. An abort closes the readline interface and
+ * rejects with the signal's reason, so a timed-out prompt cannot keep the
+ * process alive. The abort listener is removed once the answer arrives.
+ */
+export function promptUser(
+    question: string,
+    hidden?: boolean,
+    signal?: AbortSignal,
+    input: NodeJS.ReadableStream = process.stdin,
+    output: NodeJS.WritableStream = process.stdout
+): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+        const rl = readline.createInterface({input, output});
+        let settled = false;
+
+        const detach = (): void => {
+            if (signal !== undefined) {
+                signal.removeEventListener('abort', onAbort);
+            }
+        };
+        const onAbort = (): void => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            detach();
+            rl.close();
+            const reason = signal === undefined ? undefined : signal.reason;
+            reject(reason instanceof Error ? reason : new Error('Prompt cancelled'));
+        };
+
+        if (signal !== undefined) {
+            if (signal.aborted) {
+                onAbort();
+                return;
+            }
+            signal.addEventListener('abort', onAbort);
+        }
+
         if (hidden) {
             // Redraw only the question on every readline refresh so typed characters stay hidden.
             (rl as any)._writeToOutput = (text: string) => {
                 if (typeof text === 'string' && text.indexOf(question) === 0) {
-                    process.stdout.write(question);
+                    output.write(question);
                 }
             };
         }
         rl.question(question, answer => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            detach();
             rl.close();
             if (hidden) {
-                process.stdout.write('\n');
+                output.write('\n');
             }
             resolve(answer);
         });
@@ -387,10 +477,15 @@ function main(): void {
     runLoginWithOptions(options, deps).then(
         code => {
             process.exitCode = code;
+            // tion-login is a one-shot helper: never let a stray handle (for
+            // example a readline prompt) keep the process alive after the
+            // bundle was written.
+            setImmediate(() => process.exit(code));
         },
         error => {
             process.stderr.write(`Error: ${asError(error).message}\n`);
             process.exitCode = 1;
+            setImmediate(() => process.exit(1));
         }
     );
 }

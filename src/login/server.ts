@@ -100,10 +100,11 @@ export function createCaptchaServer(options: CaptchaServerOptions): CaptchaServe
                 respondNoContent(response);
                 return;
             }
-            accepted = true;
             if (response.headersSent || response.destroyed) {
+                // An aborted client must not consume the single token.
                 return;
             }
+            accepted = true;
             response.writeHead(204);
             response.end(() => {
                 try {
@@ -179,24 +180,38 @@ function readBody(request: IncomingMessage): Promise<{raw: string; tooLarge: boo
     return new Promise<{raw: string; tooLarge: boolean}>((resolve, reject) => {
         const chunks: Buffer[] = [];
         let size = 0;
-        let tooLarge = false;
+        let settled = false;
         request.on('data', (chunk: Buffer) => {
-            size += chunk.length;
-            if (size > MAX_BODY_BYTES) {
-                // Keep draining the request so the 413 response can be written
-                // to a live socket; the oversized payload is not retained.
-                tooLarge = true;
-                chunks.length = 0;
+            if (settled) {
+                // Keep draining the request so the socket closes cleanly, but
+                // the oversized payload is no longer retained.
                 return;
             }
-            if (!tooLarge) {
-                chunks.push(chunk);
+            size += chunk.length;
+            if (size > MAX_BODY_BYTES) {
+                // Answer as soon as the cap is crossed instead of waiting for
+                // the rest of the body.
+                settled = true;
+                chunks.length = 0;
+                resolve({raw: '', tooLarge: true});
+                return;
             }
+            chunks.push(chunk);
         });
         request.on('end', () => {
-            resolve({raw: tooLarge ? '' : Buffer.concat(chunks).toString('utf8'), tooLarge});
+            if (settled) {
+                return;
+            }
+            settled = true;
+            resolve({raw: Buffer.concat(chunks).toString('utf8'), tooLarge: false});
         });
-        request.on('error', reject);
+        request.on('error', error => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            reject(error);
+        });
     });
 }
 
