@@ -2,8 +2,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import {createBackend} from '../src/index';
+import {CloudBackend} from '../src/cloud/backend';
+import {createBackend, prepareBackend} from '../src/index';
 import {CLOUD_BUNDLE_FILENAME, cloudBundlePath, hasCloudBundle} from '../src/cloud/bundle';
+import {LocalBackend} from '../src/local/backend';
 import {sanitize, validate} from '../src/platform_config';
 
 function makeLog(): any {
@@ -50,7 +52,7 @@ afterEach(() => {
 });
 
 describe('hasCloudBundle', () => {
-    test('reports the bundle file next to the persist directory', () => {
+    test('finds the bundle inside the given persist directory', () => {
         const dir = makeTempDir();
 
         expect(cloudBundlePath(dir)).toBe(path.join(dir, CLOUD_BUNDLE_FILENAME));
@@ -71,7 +73,7 @@ describe('createBackend', () => {
         const sanitized = sanitize(log, config, hasCloudBundle(dir));
 
         expect(validate(log, sanitized)).toBe(true);
-        expect(createBackend(sanitized, log, dir).transport).toBe('local');
+        expect(createBackend(sanitized, log, dir)).toBeInstanceOf(LocalBackend);
     });
 
     test('an explicit cloud transport builds a cloud backend with an empty persist dir', () => {
@@ -82,8 +84,9 @@ describe('createBackend', () => {
         const sanitized = sanitize(log, config, hasCloudBundle(dir));
 
         expect(validate(log, sanitized)).toBe(true);
-        expect(() => createBackend(sanitized, log, dir)).not.toThrow();
-        expect(createBackend(sanitized, log, dir).transport).toBe('cloud');
+        const backend = createBackend(sanitized, log, dir);
+        expect(backend).toBeInstanceOf(CloudBackend);
+        expect(backend.transport).toBe('cloud');
     });
 
     test('a cloud bundle infers the cloud backend', () => {
@@ -97,7 +100,9 @@ describe('createBackend', () => {
         expect(log.info).toHaveBeenCalledWith(expect.stringContaining('cloud'));
         expect(sanitized.transport).toBe('cloud');
         expect(validate(log, sanitized)).toBe(true);
-        expect(createBackend(sanitized, log, dir).transport).toBe('cloud');
+        const backend = createBackend(sanitized, log, dir);
+        expect(backend).toBeInstanceOf(CloudBackend);
+        expect(backend.transport).toBe('cloud');
     });
 
     test('no localHash and no bundle fails and names both remedies', () => {
@@ -122,5 +127,31 @@ describe('createBackend', () => {
         expect(() => createBackend(config, log, dir)).toThrow(
             'config.transport is not resolved; sanitize and validate the config first'
         );
+    });
+});
+
+describe('prepareBackend', () => {
+    test('a bundle in the persist directory prepares a cloud backend', () => {
+        const dir = makeTempDir();
+        const log = makeLog();
+        fs.writeFileSync(cloudBundlePath(dir), '{}');
+        const config: any = {name: 'Tion'};
+
+        const backend = prepareBackend(log, config, dir);
+
+        if (backend === undefined) {
+            throw new Error('expected a backend');
+        }
+        expect(backend).toBeInstanceOf(CloudBackend);
+        expect(backend.transport).toBe('cloud');
+        expect(log.info).toHaveBeenCalledWith(expect.stringContaining('cloud'));
+    });
+
+    test('an undefined persist path logs and yields no backend', () => {
+        const log = makeLog();
+        const config: any = {name: 'Tion', localHash: 'deadbeef'};
+
+        expect(prepareBackend(log, config, undefined)).toBeUndefined();
+        expect(log.error).toHaveBeenCalledWith('Homebridge persist path is unavailable, stopping platform');
     });
 });

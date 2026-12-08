@@ -55,6 +55,32 @@ export function createBackend(config: ITionPlatformConfig, log: ILog, persistPat
     }
 }
 
+/**
+ * Resolve the persist directory into a backend: detect the cloud bundle once,
+ * sanitize and validate the (mutated in place) config, then build the selected
+ * transport. An unavailable persist path or an invalid config is logged and
+ * yields `undefined`.
+ */
+export function prepareBackend(
+    log: ILog,
+    config: ITionPlatformConfig,
+    persistPath: string | undefined
+): ITionBackend | undefined {
+    if (persistPath === undefined) {
+        log.error('Homebridge persist path is unavailable, stopping platform');
+        return undefined;
+    }
+
+    const cloudBundle = hasCloudBundle(persistPath);
+    const sanitized = sanitize(log, config, cloudBundle);
+    if (!validate(log, sanitized)) {
+        log.error('config invalid, stopping platform');
+        return undefined;
+    }
+
+    return createBackend(sanitized, log, persistPath);
+}
+
 class TionPlatformWrapper extends HomebridgePlatform {
     private readonly instance: TionPlatform;
 
@@ -74,23 +100,15 @@ class TionPlatformWrapper extends HomebridgePlatform {
         }
 
         const persistPath: string | undefined =
-            User && typeof User.storagePath === 'function' ? User.storagePath() : undefined;
-        if (persistPath === undefined) {
-            log.error('Homebridge storage path is unavailable, stopping platform');
+            User && typeof User.persistPath === 'function' ? User.persistPath() : undefined;
+        const backend = prepareBackend(log, config, persistPath);
+        if (!backend) {
             return;
         }
 
-        const cloudBundle = hasCloudBundle(persistPath);
-        const sanitized = sanitize(log, config, cloudBundle);
-        if (!validate(log, sanitized)) {
-            this.log.error('config invalid, stopping platform');
-            return;
-        }
-
-        const backend = createBackend(sanitized, log, persistPath);
         const accessoriesFactory = new AccessoriesFactory(log, Service, Characteristic, Accessory, GenerateUuid);
 
-        this.instance = new TionPlatform(hbApi, sanitized, log, backend, accessoriesFactory);
+        this.instance = new TionPlatform(hbApi, config, log, backend, accessoriesFactory);
     }
 
     public configureAccessory = (accessory: IHomebridgeAccessory) => {
