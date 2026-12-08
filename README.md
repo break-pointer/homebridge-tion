@@ -86,7 +86,7 @@ npx tion-login --persist-path <каталог persist Homebridge>
 Что делает помощник:
 
 1. Запрашивает email и пароль учётной записи Tion. Email можно передать сразу: `--email user@example.com`.
-2. Поднимает страницу SmartCaptcha на `127.0.0.1` и открывает её в браузере **на той же машине**. Токен captcha принимается только с origin этой страницы.
+2. Запускает локальный HTTP-сервер со страницей проверки SmartCaptcha на `127.0.0.1` и печатает адрес страницы (`http://localhost:<port>/`) — откройте его в браузере **на этой же машине**. Tion проверяет origin страницы и может отклонить порт, отличный от 80.
 3. Запрашивает код подтверждения, который Tion присылает на email.
 4. Проверяет учётную запись, создаёт ключ устройства и атомарно записывает пакет в `<persist-path>/homebridge-tion.auth.v2.json` с правами `0600`.
 
@@ -108,7 +108,7 @@ Captcha должна открываться в браузере на той же
 ssh -L 80:localhost:80 user@homebridge-host
 ```
 
-После этого открывайте `http://localhost/` в браузере. Tion проверяет origin captcha и может отклонить порт, отличный от 80. Помощник печатает адрес вида `http://localhost:<port>/`; если указан не 80, используйте туннель или `--port 80`.
+После этого открывайте `http://localhost/` в браузере. Tion проверяет origin captcha и может отклонить порт, отличный от 80. Помощник печатает адрес вида `http://localhost:<port>/`; если указан порт, отличный от 80, используйте туннель или `--port 80`.
 
 ## Локальный режим: `tion-local-hash`
 
@@ -142,7 +142,7 @@ tion-local-hash --guid <location-guid> --station-guid <station-guid>
 tion-local-hash --hash aabbccdd --station-mac AA:BB:CC:DD:EE:FF
 ```
 
-Во всех вариантах можно сохранить результат в файл с правами 0600 вместо вывода на экран:
+Во всех вариантах можно сохранить результат в файл с правами `0600` вместо вывода на экран:
 
 ```shell
 tion-local-hash --old-cloud --out ~/tion-hash.json
@@ -162,17 +162,19 @@ tion-local-hash --old-cloud --out ~/tion-hash.json
 ### Облачный режим
 
 ```json
-"platforms": [
-    {
-        "platform": "Tion",
-        "name": "Tion",
-        "transport": "cloud",
-        "cloudEmail": "user@example.com",
-        "co2Threshold": 800,
-        "percentSpeed": false,
-        "requestTimeout": 30000
-    }
-]
+{
+    "platforms": [
+        {
+            "platform": "Tion",
+            "name": "Tion",
+            "transport": "cloud",
+            "cloudEmail": "user@example.com",
+            "co2Threshold": 800,
+            "percentSpeed": false,
+            "requestTimeout": 30000
+        }
+    ]
+}
 ```
 
 Перед запуском выполните `tion-login` и убедитесь, что пакет `homebridge-tion.auth.v2.json` лежит в каталоге persist Homebridge.
@@ -180,18 +182,20 @@ tion-local-hash --old-cloud --out ~/tion-hash.json
 ### Локальный режим
 
 ```json
-"platforms": [
-    {
-        "platform": "Tion",
-        "name": "Tion",
-        "transport": "local",
-        "localHash": "a1b2c3d4",
-        "stationMac": "AA:BB:CC:DD:EE:FF",
-        "co2Threshold": 800,
-        "pollInterval": 10,
-        "requestTimeout": 3000
-    }
-]
+{
+    "platforms": [
+        {
+            "platform": "Tion",
+            "name": "Tion",
+            "transport": "local",
+            "localHash": "a1b2c3d4",
+            "stationMac": "AA:BB:CC:DD:EE:FF",
+            "co2Threshold": 800,
+            "pollInterval": 10,
+            "requestTimeout": 3000
+        }
+    ]
+}
 ```
 
 Значения `a1b2c3d4` и `AA:BB:CC:DD:EE:FF` — синтетические примеры. `stationMac` указывать не обязательно, если в локальной сети найдена только одна станция.
