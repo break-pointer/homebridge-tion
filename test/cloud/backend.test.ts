@@ -316,6 +316,46 @@ describe('CloudBackend snapshots and commands', () => {
         expect(accessory.getService(hb.hap.Service.Switch)).toBeDefined();
     });
 
+    test('the 4S backlight and sound capabilities yield distinct switches that forward commands', async () => {
+        const hb = new MockHomebridge();
+        const config = Object.assign(new MockPlatformConfig(), {percentSpeed: false});
+        const execute = jest.fn(async () => undefined);
+        const devices = new DevicesFactory(makeLog(), config, hb.hap.Service, hb.hap.Characteristic);
+        const accessories = new AccessoriesFactory(
+            makeLog(),
+            hb.hap.Service,
+            hb.hap.Characteristic,
+            hb.platformAccessory,
+            hb.hap.uuid.generate
+        );
+        const device = devices.createDevice(breezer4SDevice(), execute)!;
+        const [accessory] = accessories.createAccessories(device);
+        device.addEventHandlers(accessory);
+        device.reconcileServices(accessory);
+
+        const backlight = accessory.getServiceById(hb.hap.Service.Switch, 'backlight');
+        const sound = accessory.getServiceById(hb.hap.Service.Switch, 'sound');
+        expect(backlight).toBeDefined();
+        expect(sound).toBeDefined();
+        expect(accessory.getService(hb.hap.Service.Switch)).not.toBe(backlight);
+        expect(backlight.getCharacteristic(hb.hap.Characteristic.On).value).toBe(1);
+        expect(sound.getCharacteristic(hb.hap.Characteristic.On).value).toBe(0);
+
+        await new Promise<void>((resolve, reject) =>
+            backlight
+                .getCharacteristic(hb.hap.Characteristic.On)
+                .events.set(0, (err: any) => (err ? reject(err) : resolve()))
+        );
+        expect(execute).toHaveBeenLastCalledWith(MAC_ID, {type: 'setBacklight', on: false});
+
+        await new Promise<void>((resolve, reject) =>
+            sound
+                .getCharacteristic(hb.hap.Characteristic.On)
+                .events.set(1, (err: any) => (err ? reject(err) : resolve()))
+        );
+        expect(execute).toHaveBeenLastCalledWith(MAC_ID, {type: 'setSound', on: true});
+    });
+
     test('the same MAC yields the same accessory identity as the local contract', async () => {
         const identity = deviceIdentity(MAC, 'cloud-device-1');
         expect(identity).toBe(MAC_ID);

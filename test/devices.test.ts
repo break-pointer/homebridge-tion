@@ -201,6 +201,89 @@ test('filter values are read directly from the normalized state', () => {
     expect(filter.getCharacteristic(characteristics.FilterChangeIndication).value).toBe(1);
 });
 
+test('a cloud 4S with backlight and sound gains both switches and forwards commands', async () => {
+    const cloud4S: BackendDevice = {
+        ...breezer4S,
+        capabilities: {...breezer4S.capabilities, backlight: true, sound: true},
+        state: {...(breezer4S.state as BreezerState), backlight: true, sound: false},
+    };
+    const device = new BreezerDevice(cloud4S, log, config, execute, services, characteristics);
+    const [accessory] = factory.createAccessories(device);
+    device.addEventHandlers(accessory);
+    device.reconcileServices(accessory);
+
+    const backlight = accessory.getServiceById(services.Switch, 'backlight');
+    const sound = accessory.getServiceById(services.Switch, 'sound');
+    expect(backlight).toBeDefined();
+    expect(sound).toBeDefined();
+    expect(backlight).not.toBe(sound);
+    expect(backlight.getCharacteristic(characteristics.On).value).toBe(1);
+    expect(sound.getCharacteristic(characteristics.On).value).toBe(0);
+
+    // The recirculation Switch stays untagged and keeps its own handler.
+    const recirculation = accessory.getService(services.Switch);
+    expect(recirculation).not.toBe(backlight);
+    await new Promise<void>((resolve, reject) =>
+        recirculation.getCharacteristic(characteristics.On).events.set(0, (err: any) =>
+            err ? reject(err) : resolve()
+        )
+    );
+    expect(execute).toHaveBeenLastCalledWith('mac:aabbccddeeff', {type: 'setSettings', gate: 2});
+
+    await new Promise<void>((resolve, reject) =>
+        backlight.getCharacteristic(characteristics.On).events.set(0, (err: any) =>
+            err ? reject(err) : resolve()
+        )
+    );
+    expect(execute).toHaveBeenLastCalledWith('mac:aabbccddeeff', {type: 'setBacklight', on: false});
+
+    await new Promise<void>((resolve, reject) =>
+        sound.getCharacteristic(characteristics.On).events.set(1, (err: any) => (err ? reject(err) : resolve()))
+    );
+    expect(execute).toHaveBeenLastCalledWith('mac:aabbccddeeff', {type: 'setSound', on: true});
+});
+
+test('a breezer without backlight and sound capabilities has neither switch', () => {
+    const device = new BreezerDevice(o2Device, log, config, execute, services, characteristics);
+    const [accessory] = factory.createAccessories(device);
+    device.addEventHandlers(accessory);
+    device.reconcileServices(accessory);
+    expect(accessory.getServiceById(services.Switch, 'backlight')).toBeUndefined();
+    expect(accessory.getServiceById(services.Switch, 'sound')).toBeUndefined();
+});
+
+test('repeated reconciliation is idempotent and removes unreported switches', () => {
+    const cloud4S: BackendDevice = {
+        ...breezer4S,
+        capabilities: {...breezer4S.capabilities, backlight: true, sound: true},
+        state: {...(breezer4S.state as BreezerState), backlight: true, sound: true},
+    };
+    const device = new BreezerDevice(cloud4S, log, config, execute, services, characteristics);
+    const [accessory] = factory.createAccessories(device);
+    device.addEventHandlers(accessory);
+    const addService = jest.spyOn(accessory, 'addService');
+
+    device.reconcileServices(accessory);
+    const backlight = accessory.getServiceById(services.Switch, 'backlight');
+    const sound = accessory.getServiceById(services.Switch, 'sound');
+    device.reconcileServices(accessory);
+
+    expect(accessory.getServiceById(services.Switch, 'backlight')).toBe(backlight);
+    expect(accessory.getServiceById(services.Switch, 'sound')).toBe(sound);
+    const subtypes = addService.mock.calls.map(call => call[2]);
+    expect(subtypes.filter(subtype => subtype === 'backlight')).toHaveLength(1);
+    expect(subtypes.filter(subtype => subtype === 'sound')).toHaveLength(1);
+
+    // A local device over the same cached accessory removes the cloud-only switches.
+    const local = new BreezerDevice(threeSBackend, log, config, execute, services, characteristics);
+    local.addEventHandlers(accessory);
+    local.reconcileServices(accessory);
+    expect(accessory.getServiceById(services.Switch, 'backlight')).toBeUndefined();
+    expect(accessory.getServiceById(services.Switch, 'sound')).toBeUndefined();
+    expect(accessory.removeService).toHaveBeenCalledWith(backlight);
+    expect(accessory.removeService).toHaveBeenCalledWith(sound);
+});
+
 test('3S recirculation switch maps mixed and outside gates', async () => {
     const device = new BreezerDevice(threeSBackend, log, config, execute, services, characteristics);
     attachAccessories(device);

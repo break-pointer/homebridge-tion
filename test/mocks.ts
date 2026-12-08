@@ -91,10 +91,17 @@ export class MockPlatformAccessory {
         this.services.push(information);
     }
 
-    addService(service: typeof MockServiceBase, name: string): MockServiceBase {
+    addService(service: typeof MockServiceBase, name: string, subtype?: string): MockServiceBase {
         const ret = new service(name);
+        if (subtype !== undefined) {
+            ret.subtype = subtype;
+        }
         this.services.push(ret);
         return ret;
+    }
+
+    getServiceById(sClass: typeof MockServiceBase, subtype: string): MockServiceBase | undefined {
+        return this.services.find(s => s instanceof sClass && s.subtype === subtype);
     }
 
     getService(sClass: typeof MockServiceBase): MockServiceBase | undefined {
@@ -119,6 +126,7 @@ export class MockPlatformAccessory {
 
 class MockServiceBase {
     name: string;
+    subtype?: string;
     characteristics: MockCharacteristicBase[];
     linkedServices: MockServiceBase[];
 

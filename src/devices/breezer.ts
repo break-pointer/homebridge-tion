@@ -5,8 +5,18 @@ import {DeviceExecutor, LocalDeviceBase} from './base';
 
 const MAX_TARGET_TEMPERATURE = 30;
 
+/** Cloud-only capability switches; distinct subtypes keep the recirculation Switch untouched. */
+const BACKLIGHT_SUBTYPE = 'backlight';
+const SOUND_SUBTYPE = 'sound';
+const BACKLIGHT_NAME = 'Подсветка';
+const SOUND_NAME = 'Звук';
+
+type CapabilitySwitchCommand = 'setBacklight' | 'setSound';
+
 export class BreezerDevice extends LocalDeviceBase {
     public state: BreezerState;
+    private readonly backlightHandled: Set<string>;
+    private readonly soundHandled: Set<string>;
 
     constructor(
         device: BackendDevice,
@@ -18,6 +28,8 @@ export class BreezerDevice extends LocalDeviceBase {
     ) {
         super(device, log, config, execute, services, characteristics);
         this.state = device.state as BreezerState;
+        this.backlightHandled = new Set();
+        this.soundHandled = new Set();
     }
 
     public addEventHandlers(accessory: IHomebridgeAccessory): void {
@@ -224,6 +236,100 @@ export class BreezerDevice extends LocalDeviceBase {
         this.applyState();
     }
 
+    /**
+     * Capability-driven optional services. The cloud reports `backlight` and
+     * `sound` where the device profile has the datapoints; local reports
+     * neither, so these switches never appear on the local transport. Each
+     * uses its own subtype so the recirculation Switch (added by the factory
+     * without a subtype) is never mistaken for one of them.
+     */
+    public reconcileServices(accessory: IHomebridgeAccessory): void {
+        this.reconcileCapabilitySwitch(
+            accessory,
+            BACKLIGHT_SUBTYPE,
+            BACKLIGHT_NAME,
+            this.capabilities.backlight,
+            this.backlightHandled,
+            'setBacklight'
+        );
+        this.reconcileCapabilitySwitch(
+            accessory,
+            SOUND_SUBTYPE,
+            SOUND_NAME,
+            this.capabilities.sound,
+            this.soundHandled,
+            'setSound'
+        );
+    }
+
+    private reconcileCapabilitySwitch(
+        accessory: IHomebridgeAccessory,
+        subtype: string,
+        name: string,
+        present: boolean,
+        handled: Set<string>,
+        command: CapabilitySwitchCommand
+    ): void {
+        const existing = accessory.getServiceById(this.serviceRegistry.Switch, subtype);
+        if (present) {
+            if (!existing) {
+                accessory
+                    .addService(this.serviceRegistry.Switch, name, subtype)
+                    .setCharacteristic(this.characteristicRegistry.On, this.switchOn(command) ? 1 : 0);
+            }
+            if (!handled.has(accessory.UUID)) {
+                handled.add(accessory.UUID);
+                this.attachCapabilitySwitch(accessory, subtype, command);
+            }
+            return;
+        }
+
+        handled.delete(accessory.UUID);
+        if (existing && accessory.removeService) {
+            accessory.removeService(existing);
+        }
+    }
+
+    private attachCapabilitySwitch(
+        accessory: IHomebridgeAccessory,
+        subtype: string,
+        command: CapabilitySwitchCommand
+    ): void {
+        const service = accessory.getServiceById(this.serviceRegistry.Switch, subtype);
+        if (!service) {
+            return;
+        }
+
+        service
+            .getCharacteristic(this.characteristicRegistry.On)
+            .on('get', callback => this.getState(callback, () => (this.switchOn(command) ? 1 : 0)))
+            .on('set', async (value, callback) => {
+                const on = Boolean(value);
+                try {
+                    await this.execute(this.identity, {type: command, on});
+                    if (command === 'setBacklight') {
+                        this.state.backlight = on;
+                    } else {
+                        this.state.sound = on;
+                    }
+                    this.applyState();
+                    callback();
+                } catch (err) {
+                    this.handleError(
+                        err,
+                        service,
+                        this.characteristicRegistry.On,
+                        this.switchOn(command) ? 1 : 0
+                    );
+                    callback(err.message || err);
+                }
+            });
+    }
+
+    private switchOn(command: CapabilitySwitchCommand): boolean {
+        return command === 'setBacklight' ? this.state.backlight === true : this.state.sound === true;
+    }
+
     private applyState(): void {
         this.accessories.forEach(accessory => {
             accessory.reachable = this.reachable;
@@ -291,6 +397,16 @@ export class BreezerDevice extends LocalDeviceBase {
             const recirculation = accessory.getService(this.serviceRegistry.Switch);
             if (recirculation) {
                 recirculation.updateCharacteristic(this.characteristicRegistry.On, this.isRecirculationOn() ? 1 : 0);
+            }
+
+            const backlight = accessory.getServiceById(this.serviceRegistry.Switch, BACKLIGHT_SUBTYPE);
+            if (backlight) {
+                backlight.updateCharacteristic(this.characteristicRegistry.On, this.switchOn('setBacklight') ? 1 : 0);
+            }
+
+            const sound = accessory.getServiceById(this.serviceRegistry.Switch, SOUND_SUBTYPE);
+            if (sound) {
+                sound.updateCharacteristic(this.characteristicRegistry.On, this.switchOn('setSound') ? 1 : 0);
             }
         });
     }

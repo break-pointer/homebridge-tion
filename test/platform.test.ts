@@ -25,6 +25,31 @@ const stationWithBacklight: BackendDevice = {
 };
 const snapshotWithBacklightStation: BackendSnapshot = {devices: [stationWithBacklight]};
 
+const cloud4SDevice: BackendDevice = {
+    id: 'mac:aabbccddeeff',
+    mac: 'aa:bb:cc:dd:ee:ff',
+    model: 'breezer4S',
+    name: 'Breezer 4S',
+    online: true,
+    capabilities: {heater: true, flap: true, filter: true, recirculation: true, backlight: true, sound: true},
+    state: {
+        kind: 'breezer',
+        on: true,
+        speed: 3,
+        maxSpeed: 6,
+        tempIn: -2,
+        tempOut: 20,
+        targetTemp: 22,
+        heaterEnabled: false,
+        gate: 2,
+        filterLifeLevel: 0.5,
+        filterChangeIndication: false,
+        backlight: true,
+        sound: false,
+    },
+};
+const snapshotWith4S: BackendSnapshot = {devices: [cloud4SDevice]};
+
 // tslint:disable-next-line:interface-name
 interface MockLogger extends ILog {
     debug: jest.Mock;
@@ -147,6 +172,42 @@ describe('Tion platform on the backend interface', () => {
         backend.emitSnapshot(snapshotWithBacklightStation);
         const registered = hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
         expect(registered[0].getService(homebridge.hap.Service.Switch)).toBeDefined();
+    });
+
+    test('a cloud 4S gains backlight and sound switches and forwards their commands', async () => {
+        const {hbApi, backend, homebridge} = setupWithBackend();
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(snapshotWith4S);
+
+        const registered = hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
+        const main = registered.find(accessory => accessory.getService(homebridge.hap.Service.AirPurifier))!;
+        const switchService = homebridge.hap.Service.Switch;
+        const onCharacteristic = homebridge.hap.Characteristic.On;
+        const backlight = main.getServiceById(switchService, 'backlight');
+        const sound = main.getServiceById(switchService, 'sound');
+        expect(backlight).toBeDefined();
+        expect(sound).toBeDefined();
+        expect(backlight).not.toBe(sound);
+        expect(backlight.getCharacteristic(onCharacteristic).value).toBe(1);
+        expect(sound.getCharacteristic(onCharacteristic).value).toBe(0);
+
+        // A second identical snapshot must not duplicate services.
+        backend.emitSnapshot(snapshotWith4S);
+        expect(main.getServiceById(switchService, 'backlight')).toBe(backlight);
+        expect(main.getServiceById(switchService, 'sound')).toBe(sound);
+
+        await new Promise<void>((resolve, reject) =>
+            backlight
+                .getCharacteristic(onCharacteristic)
+                .events.set(0, (err: any) => (err ? reject(err) : resolve()))
+        );
+        expect(backend.execute).toHaveBeenCalledWith('mac:aabbccddeeff', {type: 'setBacklight', on: false});
+
+        await new Promise<void>((resolve, reject) =>
+            sound.getCharacteristic(onCharacteristic).events.set(1, (err: any) => (err ? reject(err) : resolve()))
+        );
+        expect(backend.execute).toHaveBeenCalledWith('mac:aabbccddeeff', {type: 'setSound', on: true});
     });
 
     test('MAC migration re-keys both breezer accessories', async () => {
