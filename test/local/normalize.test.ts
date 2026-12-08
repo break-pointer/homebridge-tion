@@ -78,6 +78,11 @@ test('a station becomes magicAir with no backlight in state', () => {
   expect('sound' in device.state).toBe(false);
 });
 
+test('an unnamed station gets a non-empty display name', () => {
+  const device = normalizeLocalSnapshot(snapshotOf({ ...stationState, name: '' })).devices[0];
+  expect(device.name).toBe('MagicAir Station');
+});
+
 test('a CO2+ sensor becomes co2plus with no capabilities', () => {
   const co2plus = parseDevice(buildCo2PlusPacket({ co2: 900, temperature: 21, humidity: 40 }).body)!;
   const device = normalizeLocalSnapshot(snapshotOf(co2plus)).devices[0];

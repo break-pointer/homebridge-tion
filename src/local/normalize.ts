@@ -72,12 +72,15 @@ function normalizeBreezer(device: LocalBreezerState): BackendDevice {
     };
 }
 
+const STATION_FALLBACK_NAME = 'MagicAir Station';
+
 function normalizeStation(device: LocalStationState): BackendDevice {
     return {
         id: deviceIdentity(device.mac, undefined),
         mac: device.mac,
         model: 'magicAir',
-        name: device.name,
+        // The station reports no name over UDP; Homebridge rejects empty display names.
+        name: device.name || STATION_FALLBACK_NAME,
         online: device.status !== 0,
         capabilities: {...NO_CAPABILITIES},
         state: {
