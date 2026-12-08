@@ -7,21 +7,53 @@ import {
     UuidGen,
 } from 'homebridge/framework';
 import {TionPlatform} from 'platform';
-import {
-    ITionPlatformConfig,
-    PluginName,
-    PlatformName,
-    parseLocalHash,
-    sanitize,
-    validate,
-} from 'platform_config';
+import {ITionPlatformConfig, PluginName, PlatformName, parseLocalHash, sanitize, validate} from 'platform_config';
+import {ITionBackend} from 'backend';
 import {LocalBackend} from 'local/backend';
 import {AccessoriesFactory} from 'accessories_factory';
+import {TionAuth} from 'cloud/auth';
+import {CloudBackend} from 'cloud/backend';
+import {cloudBundlePath, hasCloudBundle} from 'cloud/bundle';
+import {NatsClient} from 'cloud/nats';
+import {GrpcWebTransport} from 'cloud/transport';
 
 let GenerateUuid: UuidGen;
 let Service: any;
 let Characteristic: any;
 let Accessory: any;
+let User: any;
+
+/**
+ * Build the backend chosen by `config.transport`. `sanitize` and `validate` must
+ * have run first: an unresolved transport is an error, never a fallback, so a
+ * cloud configuration can never silently talk to the local station (or vice versa).
+ */
+export function createBackend(config: ITionPlatformConfig, log: ILog, persistPath: string): ITionBackend {
+    switch (config.transport) {
+        case 'local':
+            return new LocalBackend({
+                log,
+                hash: parseLocalHash(config.localHash ?? ''),
+                stationMac: config.stationMac,
+                pollIntervalSeconds: config.pollInterval,
+                timeoutMs: config.requestTimeout,
+            });
+        case 'cloud': {
+            const grpc = new GrpcWebTransport();
+            const auth = new TionAuth({transport: grpc, bundlePath: cloudBundlePath(persistPath), log});
+            return new CloudBackend({
+                log,
+                auth,
+                transport: grpc,
+                natsFactory: () => new NatsClient(),
+                homeName: config.homeName,
+                cloudEmail: config.cloudEmail,
+            });
+        }
+        default:
+            throw new Error('config.transport is not resolved; sanitize and validate the config first');
+    }
+}
 
 class TionPlatformWrapper extends HomebridgePlatform {
     private readonly instance: TionPlatform;
@@ -41,19 +73,21 @@ class TionPlatformWrapper extends HomebridgePlatform {
             return;
         }
 
-        const sanitized = sanitize(log, config);
+        const persistPath: string | undefined =
+            User && typeof User.storagePath === 'function' ? User.storagePath() : undefined;
+        if (persistPath === undefined) {
+            log.error('Homebridge storage path is unavailable, stopping platform');
+            return;
+        }
+
+        const cloudBundle = hasCloudBundle(persistPath);
+        const sanitized = sanitize(log, config, cloudBundle);
         if (!validate(log, sanitized)) {
             this.log.error('config invalid, stopping platform');
             return;
         }
 
-        const backend = new LocalBackend({
-            log,
-            hash: parseLocalHash(sanitized.localHash ?? ''),
-            stationMac: sanitized.stationMac,
-            pollIntervalSeconds: sanitized.pollInterval,
-            timeoutMs: sanitized.requestTimeout,
-        });
+        const backend = createBackend(sanitized, log, persistPath);
         const accessoriesFactory = new AccessoriesFactory(log, Service, Characteristic, Accessory, GenerateUuid);
 
         this.instance = new TionPlatform(hbApi, sanitized, log, backend, accessoriesFactory);
@@ -69,6 +103,7 @@ export default (homebridge: IHomebridge): void => {
     Service = homebridge.hap.Service;
     Characteristic = homebridge.hap.Characteristic;
     Accessory = homebridge.platformAccessory;
+    User = homebridge.user;
 
     homebridge.registerPlatform(PluginName, PlatformName, TionPlatformWrapper, true);
 };
