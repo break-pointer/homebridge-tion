@@ -8,6 +8,7 @@ const MAX_TARGET_TEMPERATURE = 30;
 /** Cloud-only capability switches; distinct subtypes keep the recirculation Switch untouched. */
 const BACKLIGHT_SUBTYPE = 'backlight';
 const SOUND_SUBTYPE = 'sound';
+export const RECIRCULATION_SUBTYPE = 'recirculation';
 const BACKLIGHT_NAME = 'Подсветка';
 const SOUND_NAME = 'Звук';
 
@@ -203,7 +204,7 @@ export class BreezerDevice extends LocalDeviceBase {
                 .on('get', callback => this.getState(callback, () => this.finite(this.state.tempIn)));
         }
 
-        const recirculation = accessory.getService(this.serviceRegistry.Switch);
+        const recirculation = this.recirculationService(accessory);
         if (recirculation) {
             recirculation
                 .getCharacteristic(this.characteristicRegistry.On)
@@ -244,11 +245,14 @@ export class BreezerDevice extends LocalDeviceBase {
      * without a subtype) is never mistaken for one of them.
      */
     public reconcileServices(accessory: IHomebridgeAccessory): void {
+        // A breezer yields a main accessory and an outside-temperature accessory;
+        // only the main one owns the AirPurifier and the capability switches.
+        const primary = accessory.getService(this.serviceRegistry.AirPurifier) !== undefined;
         this.reconcileCapabilitySwitch(
             accessory,
             BACKLIGHT_SUBTYPE,
             BACKLIGHT_NAME,
-            this.capabilities.backlight,
+            primary && this.capabilities.backlight,
             this.backlightHandled,
             'setBacklight'
         );
@@ -256,7 +260,7 @@ export class BreezerDevice extends LocalDeviceBase {
             accessory,
             SOUND_SUBTYPE,
             SOUND_NAME,
-            this.capabilities.sound,
+            primary && this.capabilities.sound,
             this.soundHandled,
             'setSound'
         );
@@ -330,6 +334,20 @@ export class BreezerDevice extends LocalDeviceBase {
         return command === 'setBacklight' ? this.state.backlight === true : this.state.sound === true;
     }
 
+    /**
+     * Resolve the recirculation Switch by its subtype. A cached 2.x accessory
+     * predates the subtype, so an untagged Switch is accepted as a fallback;
+     * a capability Switch (which always carries a subtype) is never matched.
+     */
+    private recirculationService(accessory: IHomebridgeAccessory): any {
+        const tagged = accessory.getServiceById(this.serviceRegistry.Switch, RECIRCULATION_SUBTYPE);
+        if (tagged) {
+            return tagged;
+        }
+        const legacy = accessory.getService(this.serviceRegistry.Switch);
+        return legacy !== undefined && legacy.subtype === undefined ? legacy : undefined;
+    }
+
     private applyState(): void {
         this.accessories.forEach(accessory => {
             accessory.reachable = this.reachable;
@@ -394,7 +412,7 @@ export class BreezerDevice extends LocalDeviceBase {
                 );
             }
 
-            const recirculation = accessory.getService(this.serviceRegistry.Switch);
+            const recirculation = this.recirculationService(accessory);
             if (recirculation) {
                 recirculation.updateCharacteristic(this.characteristicRegistry.On, this.isRecirculationOn() ? 1 : 0);
             }

@@ -329,17 +329,27 @@ describe('CloudBackend snapshots and commands', () => {
             hb.hap.uuid.generate
         );
         const device = devices.createDevice(breezer4SDevice(), execute)!;
-        const [accessory] = accessories.createAccessories(device);
+        const [accessory, outside] = accessories.createAccessories(device);
         device.addEventHandlers(accessory);
         device.reconcileServices(accessory);
+        device.addEventHandlers(outside);
+        device.reconcileServices(outside);
 
         const backlight = accessory.getServiceById(hb.hap.Service.Switch, 'backlight');
         const sound = accessory.getServiceById(hb.hap.Service.Switch, 'sound');
         expect(backlight).toBeDefined();
         expect(sound).toBeDefined();
-        expect(accessory.getService(hb.hap.Service.Switch)).not.toBe(backlight);
+        expect(backlight).not.toBe(sound);
         expect(backlight.getCharacteristic(hb.hap.Characteristic.On).value).toBe(1);
         expect(sound.getCharacteristic(hb.hap.Characteristic.On).value).toBe(0);
+
+        // The outside-temperature accessory stays switch-free; recirculation is independent.
+        expect(outside.getServiceById(hb.hap.Service.Switch, 'backlight')).toBeUndefined();
+        expect(outside.getServiceById(hb.hap.Service.Switch, 'sound')).toBeUndefined();
+        expect(outside.getService(hb.hap.Service.Switch)).toBeUndefined();
+        const recirculation = accessory.getServiceById(hb.hap.Service.Switch, 'recirculation');
+        expect(recirculation).toBeDefined();
+        expect(recirculation).not.toBe(backlight);
 
         await new Promise<void>((resolve, reject) =>
             backlight

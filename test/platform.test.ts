@@ -182,6 +182,11 @@ describe('Tion platform on the backend interface', () => {
 
         const registered = hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
         const main = registered.find(accessory => accessory.getService(homebridge.hap.Service.AirPurifier))!;
+        const outside = registered.find(
+            accessory =>
+                accessory.getService(homebridge.hap.Service.TemperatureSensor) &&
+                !accessory.getService(homebridge.hap.Service.AirPurifier)
+        )!;
         const switchService = homebridge.hap.Service.Switch;
         const onCharacteristic = homebridge.hap.Characteristic.On;
         const backlight = main.getServiceById(switchService, 'backlight');
@@ -191,6 +196,16 @@ describe('Tion platform on the backend interface', () => {
         expect(backlight).not.toBe(sound);
         expect(backlight.getCharacteristic(onCharacteristic).value).toBe(1);
         expect(sound.getCharacteristic(onCharacteristic).value).toBe(0);
+
+        // The outside-temperature accessory never gains the capability switches.
+        expect(outside).toBeDefined();
+        expect(outside.getServiceById(switchService, 'backlight')).toBeUndefined();
+        expect(outside.getServiceById(switchService, 'sound')).toBeUndefined();
+        expect(outside.getService(switchService)).toBeUndefined();
+        const recirculation = main.getServiceById(switchService, 'recirculation');
+        expect(recirculation).toBeDefined();
+        expect(recirculation).not.toBe(backlight);
+        expect(recirculation).not.toBe(sound);
 
         // A second identical snapshot must not duplicate services.
         backend.emitSnapshot(snapshotWith4S);

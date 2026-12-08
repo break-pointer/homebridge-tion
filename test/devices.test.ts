@@ -220,8 +220,10 @@ test('a cloud 4S with backlight and sound gains both switches and forwards comma
     expect(backlight.getCharacteristic(characteristics.On).value).toBe(1);
     expect(sound.getCharacteristic(characteristics.On).value).toBe(0);
 
-    // The recirculation Switch stays untagged and keeps its own handler.
-    const recirculation = accessory.getService(services.Switch);
+    // The recirculation Switch stays subtype-distinct and keeps its own handler.
+    const recirculation = accessory.getServiceById(services.Switch, 'recirculation');
+    expect(recirculation).toBeDefined();
+    expect(recirculation.subtype).toBe('recirculation');
     expect(recirculation).not.toBe(backlight);
     await new Promise<void>((resolve, reject) =>
         recirculation.getCharacteristic(characteristics.On).events.set(0, (err: any) =>
@@ -241,6 +243,44 @@ test('a cloud 4S with backlight and sound gains both switches and forwards comma
         sound.getCharacteristic(characteristics.On).events.set(1, (err: any) => (err ? reject(err) : resolve()))
     );
     expect(execute).toHaveBeenLastCalledWith('mac:aabbccddeeff', {type: 'setSound', on: true});
+});
+
+test('only the primary breezer accessory gains backlight and sound switches', () => {
+    const cloud4S: BackendDevice = {
+        ...breezer4S,
+        capabilities: {...breezer4S.capabilities, backlight: true, sound: true},
+        state: {...(breezer4S.state as BreezerState), backlight: true, sound: true},
+    };
+    const device = new BreezerDevice(cloud4S, log, config, execute, services, characteristics);
+    const [main, outside] = factory.createAccessories(device);
+    device.addEventHandlers(main);
+    device.reconcileServices(main);
+    device.addEventHandlers(outside);
+    device.reconcileServices(outside);
+
+    expect(main.getServiceById(services.Switch, 'backlight')).toBeDefined();
+    expect(main.getServiceById(services.Switch, 'sound')).toBeDefined();
+    expect(outside.getServiceById(services.Switch, 'backlight')).toBeUndefined();
+    expect(outside.getServiceById(services.Switch, 'sound')).toBeUndefined();
+    expect(outside.getService(services.Switch)).toBeUndefined();
+});
+
+test('an untagged cached recirculation switch is still resolved', async () => {
+    const device = new BreezerDevice(threeSBackend, log, config, execute, services, characteristics);
+    const [accessory] = factory.createAccessories(device);
+    // Simulate a 2.x cached accessory: the recirculation Switch predates the subtype.
+    const cached = accessory.getServiceById(services.Switch, 'recirculation')!;
+    cached.subtype = undefined;
+    device.addEventHandlers(accessory);
+
+    const recirculation = accessory.getService(services.Switch)!;
+    expect(recirculation.subtype).toBeUndefined();
+    await new Promise<void>((resolve, reject) =>
+        recirculation.getCharacteristic(characteristics.On).events.set(0, (err: any) =>
+            err ? reject(err) : resolve()
+        )
+    );
+    expect(execute).toHaveBeenLastCalledWith('mac:aabbccddeeff', {type: 'setSettings', gate: 2});
 });
 
 test('a breezer without backlight and sound capabilities has neither switch', () => {
@@ -287,7 +327,9 @@ test('repeated reconciliation is idempotent and removes unreported switches', ()
 test('3S recirculation switch maps mixed and outside gates', async () => {
     const device = new BreezerDevice(threeSBackend, log, config, execute, services, characteristics);
     attachAccessories(device);
-    const recirculation = device.accessories[0].getService(services.Switch)!.getCharacteristic(characteristics.On);
+    const recirculation = device.accessories[0]
+        .getServiceById(services.Switch, 'recirculation')!
+        .getCharacteristic(characteristics.On);
 
     device.updateState({...threeSBreezerState, gate: 1});
     expect(recirculation.value).toBe(1);
