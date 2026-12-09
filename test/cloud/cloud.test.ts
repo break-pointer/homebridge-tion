@@ -695,6 +695,28 @@ describe('TionCloud lifecycle', () => {
         await expect(promise).resolves.toBeUndefined();
     });
 
+    it('addresses the device by cloud id when called with the normalized identity', async () => {
+        const harness = makeHarness();
+        await harness.cloud.start();
+
+        const promise = harness.cloud.execute(BREZER_IDENTITY, {type: 'setOnOff', on: true});
+        await flush();
+
+        const subject = `hw.rx.${LOCATION_SID}.dpu.${DEVICE_ID}`;
+        const update = harness.nats[0].published.find(item => item.subject === subject);
+        expect(update).toBeDefined();
+        expect(
+            harness.nats[0].published.some(item => item.subject === `hw.rx.${LOCATION_SID}.dpu.${BREZER_IDENTITY}`)
+        ).toBe(false);
+
+        const decoded = decodeUpdateRequest(update!.payload);
+        harness.nats[0].deliver(
+            `hw.tx.${LOCATION_SID}.dpu.${DEVICE_ID}`,
+            updateResponse(decoded.commandId, true, [encodeDatapointValue(ON_OFF, true)])
+        );
+        await expect(promise).resolves.toBeUndefined();
+    });
+
     it('times out cleanly when the device does not answer', async () => {
         jest.useFakeTimers();
         try {

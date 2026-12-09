@@ -487,7 +487,7 @@ export class TionCloud {
             throw new CloudCommandError(`Unsupported device: ${deviceId}`);
         }
 
-        const data: DeviceData = {profile, device, dps: this.dps.get(deviceId) ?? new Map<string, unknown>()};
+        const data: DeviceData = {profile, device, dps: this.dps.get(device.id) ?? new Map<string, unknown>()};
         const updates =
             model === 'breezer4S' || model === 'breezer3S' || model === 'breezerO2'
                 ? breezerCommand(data, command)
@@ -502,7 +502,9 @@ export class TionCloud {
 
         const id = commandId();
         const payload = encodeUpdateRequest(id, this.serverTimestamp(), updates);
-        await this.publishAndWait(nats, location.sid, deviceId, id, payload);
+        // Callers address devices by normalized identity (`mac:…`); the gateway
+        // addresses them by the cloud device id.
+        await this.publishAndWait(nats, location.sid, device.id, id, payload);
     }
 
     /** Disable the room's auto mode before a manual breezer command, preserving limits. */
