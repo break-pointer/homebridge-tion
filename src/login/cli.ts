@@ -422,7 +422,8 @@ function captchaFromBrowser(): (options: {port: number; siteKey: string}) => Pro
 
             server.listen().then(
                 port => {
-                    process.stdout.write(`Open http://localhost:${port}/ in a browser on this machine.\n`);
+                    const pageUrl = port === 80 ? 'http://localhost/' : `http://localhost:${port}/`;
+                    process.stdout.write(`Open ${pageUrl} in a browser on this machine.\n`);
                 },
                 error => {
                     if (settled) {

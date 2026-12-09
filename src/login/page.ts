@@ -44,13 +44,19 @@ button { margin-top: 1rem; padding: 0.5rem 1rem; font: inherit; cursor: pointer;
 <p id="status" class="status busy" role="status">Загрузка... / Loading...</p>
 <button id="retry" type="button" hidden>Повторить / Retry</button>
 </main>
-<script src="${CAPTCHA_SCRIPT_URL}"></script>
 <script>
 const SITEKEY = ${siteKeyLiteral};
 let captchaId = null;
 let finished = false;
 const statusEl = document.getElementById('status');
 const retryEl = document.getElementById('retry');
+const loadTimer = setTimeout(function () {
+  if (captchaId === null) {
+    setStatus('SmartCaptcha не загрузилась. Проверьте сеть и нажмите «Повторить». / ' +
+      'SmartCaptcha did not load. Check the network and click Retry.', 'error');
+    retryEl.hidden = false;
+  }
+}, 10000);
 
 function setStatus(text, kind) {
   statusEl.textContent = text;
@@ -58,7 +64,13 @@ function setStatus(text, kind) {
 }
 
 function onCaptchaLoad() {
-  captchaId = window.smartCaptcha.render('captcha', {
+  clearTimeout(loadTimer);
+  if (!window.smartCaptcha) {
+    setStatus('SmartCaptcha не загрузилась. / SmartCaptcha did not load.', 'error');
+    retryEl.hidden = false;
+    return;
+  }
+  captchaId = window.smartCaptcha.render(document.getElementById('captcha'), {
     sitekey: SITEKEY,
     invisible: true,
     hl: 'ru',
@@ -92,10 +104,16 @@ function onToken(token) {
 retryEl.addEventListener('click', function () {
   retryEl.hidden = true;
   setStatus('Загрузка... / Loading...', 'busy');
+  if (!window.smartCaptcha) {
+    window.location.reload();
+    return;
+  }
   window.smartCaptcha.reset(captchaId);
   window.smartCaptcha.execute(captchaId);
 });
 </script>
+<script src="${CAPTCHA_SCRIPT_URL}" defer
+  onerror="setStatus('SmartCaptcha не загрузилась. / SmartCaptcha did not load.', 'error'); document.getElementById('retry').hidden = false;"></script>
 </body>
 </html>
 `;

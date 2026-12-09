@@ -59,6 +59,11 @@ describe('captcha server', () => {
         expect(String(response.headers['content-type'])).toContain('text/html');
         expect(response.body).toContain(SITEKEY);
         expect(response.body).toContain('/captcha');
+        // The widget callback must be defined before the deferred SmartCaptcha script runs.
+        expect(response.body).toContain('function onCaptchaLoad');
+        expect(response.body.indexOf('function onCaptchaLoad')).toBeLessThan(response.body.indexOf('captcha.js'));
+        expect(response.body).toContain('defer');
+        expect(response.body).toContain("getElementById('captcha')");
     });
 
     test('POST /captcha accepts a token once and then closes the server', async () => {
