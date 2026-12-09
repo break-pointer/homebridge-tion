@@ -1,29 +1,25 @@
+import {BackendDevice, Capabilities, DeviceCommand, DeviceState, Model} from '../backend';
 import {IHomebridgeAccessory, ILog} from '../homebridge/framework';
 import {ITionPlatformConfig} from '../platform_config';
-import {BreezerChanges} from '../local/commands';
-import {BreezerState, DeviceState, DeviceStateBase, DeviceType, ZoneMode, ZoneState} from '../local/state';
 
-// tslint:disable-next-line:interface-name
-export interface ICommandController {
-    setBreezerSettings(device: BreezerState, changes: BreezerChanges): Promise<void>;
-    setZoneMode(zone: ZoneState, mode: ZoneMode): Promise<void>;
-}
+export type DeviceExecutor = (id: string, command: DeviceCommand) => Promise<void>;
 
-const MODEL_NAMES: {[model: string]: string} = {
+const MODEL_NAMES: {[model in Model]: string} = {
     breezerO2: 'Tion O2',
-    breezer3: 'Tion 3S',
+    breezer3S: 'Tion 3S',
+    breezer4S: 'Tion 4S',
     magicAir: 'MagicAir',
     co2plus: 'CO2+',
 };
 
 export abstract class LocalDeviceBase {
     public readonly identity: string;
-    public readonly mac: string;
-    public readonly macBytes: Buffer;
+    public readonly mac?: string;
     public readonly name: string;
+    public readonly model: Model;
     public readonly modelName: string;
-    public readonly firmwareRevision: string;
-    public readonly hardwareRevision: string;
+    public readonly capabilities: Capabilities;
+    public readonly serialNumber: string;
     public readonly isHeaterInstalled: boolean;
     public readonly isAirIntakeInstalled: boolean;
     public readonly accessories: IHomebridgeAccessory[];
@@ -31,37 +27,32 @@ export abstract class LocalDeviceBase {
 
     protected readonly log: ILog;
     protected readonly config: ITionPlatformConfig;
-    protected readonly controller: ICommandController;
+    protected readonly execute: DeviceExecutor;
     protected readonly serviceRegistry: any;
     protected readonly characteristicRegistry: any;
 
     protected constructor(
-        state: DeviceStateBase,
+        device: BackendDevice,
         log: ILog,
         config: ITionPlatformConfig,
-        controller: ICommandController,
+        execute: DeviceExecutor,
         services: any,
         characteristics: any
     ) {
-        this.mac = state.mac;
-        this.macBytes = state.macBytes;
-        this.identity = state.mac
-            ? `mac:${state.mac.replace(/[^0-9a-fA-F]/g, '').toLowerCase()}`
-            : state.serial;
-        this.name = state.name;
-        this.modelName = MODEL_NAMES[(state as DeviceState).model] || (state as DeviceState).model;
-        this.firmwareRevision = String(state.firmware);
-        this.hardwareRevision = String(state.hardware);
-        this.isHeaterInstalled =
-            state.type !== DeviceType.Station &&
-            state.type !== DeviceType.Co2Plus &&
-            Boolean((state as BreezerState).heaterInstalled);
-        this.isAirIntakeInstalled = state.type === DeviceType.Breezer3S;
+        this.identity = device.id;
+        this.mac = device.mac;
+        this.name = device.name;
+        this.model = device.model;
+        this.modelName = MODEL_NAMES[device.model];
+        this.capabilities = device.capabilities;
+        this.serialNumber = device.mac ?? device.id.replace(/^id:/, '');
+        this.isHeaterInstalled = device.capabilities.heater;
+        this.isAirIntakeInstalled = device.capabilities.recirculation;
         this.reachable = true;
 
         this.log = log;
         this.config = config;
-        this.controller = controller;
+        this.execute = execute;
         this.serviceRegistry = services;
         this.characteristicRegistry = characteristics;
         this.accessories = [];
@@ -69,7 +60,12 @@ export abstract class LocalDeviceBase {
 
     public abstract addEventHandlers(accessory: IHomebridgeAccessory): void;
 
-    public abstract updateState(device: DeviceState, zone: ZoneState | undefined): void;
+    public abstract updateState(state: DeviceState): void;
+
+    public reconcileServices(accessory: IHomebridgeAccessory): void {
+        // The base device exposes no capability-driven services; subclasses override.
+        return;
+    }
 
     protected finite(value: number): number {
         return Number.isFinite(value) ? value : 0;

@@ -18,8 +18,9 @@ export interface IHomebridgeAccessory {
     getCharacteristic: (characteristic: any) => any;
     setCharacteristic: (characteristic: any, value: any) => any;
     updateCharacteristic: (characteristic: any, value: any) => any;
-    addService: (service: any, name: string) => any;
+    addService: (service: any, name: string, subtype?: string) => any;
     getService: (service: any) => any;
+    getServiceById: (service: any, subtype: string) => any;
     removeService?: (service: any) => void;
     setPower: (on: boolean) => any;
     reachable: boolean;

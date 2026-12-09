@@ -1,31 +1,56 @@
 import {AccessoriesFactory} from '../src/accessories_factory';
-import {DevicesFactory} from '../src/devices/factory';
+import {BackendDevice, BackendSnapshot} from '../src/backend';
 import {IHomebridgeAccessory, ILog} from '../src/homebridge/framework';
-import {ILocalStation} from '../src/local/station';
-import {BreezerState, StationSnapshot} from '../src/local/state';
+import {normalizeLocalSnapshot} from '../src/local/normalize';
 import {TionPlatform} from '../src/platform';
-import {testZone, o2State, stationState} from './local/fixtures';
-import {MockHomebridge, MockHomebridgeApi, MockPlatformAccessory, MockPlatformConfig} from './mocks';
+import {o2State, stationState} from './local/fixtures';
+import {FakeBackend, MockHomebridge, MockHomebridgeApi, MockPlatformAccessory, MockPlatformConfig} from './mocks';
 
-const syntheticZone = {...testZone, hwId: 1};
-
-const snapshotWithO2: StationSnapshot = {
-    zones: [syntheticZone],
-    devices: [o2State],
-};
-
-const snapshotWithStation: StationSnapshot = {
-    zones: [syntheticZone],
-    devices: [stationState],
-};
-
-interface FakeStation extends ILocalStation {
-    start: jest.Mock;
-    queryState: jest.Mock;
-    sendCommand: jest.Mock;
-    stop: jest.Mock;
+function o2Snapshot(): BackendSnapshot {
+    return normalizeLocalSnapshot({zones: [], devices: [o2State]});
 }
 
+function stationSnapshot(): BackendSnapshot {
+    return normalizeLocalSnapshot({zones: [], devices: [stationState]});
+}
+
+const stationWithBacklight: BackendDevice = {
+    id: 'mac:aabbccddeeff',
+    mac: 'aa:bb:cc:dd:ee:ff',
+    model: 'magicAir',
+    name: 'MagicAir',
+    online: true,
+    capabilities: {heater: false, flap: false, filter: false, recirculation: false, backlight: true, sound: false},
+    state: {kind: 'station', co2: 800, temperature: 24, humidity: 40, backlight: true},
+};
+const snapshotWithBacklightStation: BackendSnapshot = {devices: [stationWithBacklight]};
+
+const cloud4SDevice: BackendDevice = {
+    id: 'mac:aabbccddeeff',
+    mac: 'aa:bb:cc:dd:ee:ff',
+    model: 'breezer4S',
+    name: 'Breezer 4S',
+    online: true,
+    capabilities: {heater: true, flap: true, filter: true, recirculation: true, backlight: true, sound: true},
+    state: {
+        kind: 'breezer',
+        on: true,
+        speed: 3,
+        maxSpeed: 6,
+        tempIn: -2,
+        tempOut: 20,
+        targetTemp: 22,
+        heaterEnabled: false,
+        gate: 2,
+        filterLifeLevel: 0.5,
+        filterChangeIndication: false,
+        backlight: true,
+        sound: false,
+    },
+};
+const snapshotWith4S: BackendSnapshot = {devices: [cloud4SDevice]};
+
+// tslint:disable-next-line:interface-name
 interface MockLogger extends ILog {
     debug: jest.Mock;
     info: jest.Mock;
@@ -48,12 +73,6 @@ function flushPromises(): Promise<void> {
     return new Promise(resolve => setImmediate(resolve));
 }
 
-async function flushMicrotasks(): Promise<void> {
-    for (let i = 0; i < 25; i++) {
-        await Promise.resolve();
-    }
-}
-
 function cachedAccessory(name: string, uuid: string, serial: string): IHomebridgeAccessory {
     const accessory = new MockPlatformAccessory(name, uuid, serial) as unknown as IHomebridgeAccessory;
     accessory.context = {id: 'old-guid'};
@@ -62,25 +81,13 @@ function cachedAccessory(name: string, uuid: string, serial: string): IHomebridg
 
 const activePlatforms: TionPlatform[] = [];
 
-function setupWithFakeStation(snapshot: StationSnapshot) {
+function setupWithBackend() {
     const log = makeLog();
     const homebridge = new MockHomebridge();
     const hbApi = new MockHomebridgeApi();
     const config = Object.assign(new MockPlatformConfig(), {percentSpeed: false, pollInterval: 10});
 
-    const station: FakeStation = {
-        start: jest.fn().mockResolvedValue(undefined),
-        queryState: jest.fn().mockResolvedValue(snapshot),
-        sendCommand: jest.fn().mockResolvedValue(undefined),
-        stop: jest.fn(),
-    };
-
-    const devicesFactory = new DevicesFactory(
-        log,
-        config,
-        homebridge.hap.Service,
-        homebridge.hap.Characteristic
-    );
+    const backend = new FakeBackend();
     const accessoriesFactory = new AccessoriesFactory(
         log,
         homebridge.hap.Service,
@@ -88,152 +95,225 @@ function setupWithFakeStation(snapshot: StationSnapshot) {
         homebridge.platformAccessory,
         homebridge.hap.uuid.generate
     );
-    const platform = new TionPlatform(log, hbApi, station, config, devicesFactory, accessoriesFactory);
-
-    // Prime the platform with the snapshot so a breezer accessory exists for polling tests.
-    platform['applySnapshot'](snapshot);
-    const devices = platform['devices'] as Map<string, any>;
-    const accessory: IHomebridgeAccessory = Array.from(devices.values())[0].accessories[0];
+    const platform = new TionPlatform(hbApi, config, log, backend, accessoriesFactory);
 
     activePlatforms.push(platform);
 
-    return {platform, hbApi, station, accessory, log, homebridge, config, devicesFactory, accessoriesFactory};
+    return {platform, hbApi, backend, accessoriesFactory, log, homebridge, config};
 }
 
 afterEach(() => {
-    activePlatforms.splice(0).forEach(platform => platform['shutdown']());
+    activePlatforms.splice(0).forEach(platform => platform.stop());
     jest.useRealTimers();
 });
 
-describe('Tion local platform', () => {
-    test('init registers accessories for the snapshot', async () => {
-        const {platform, hbApi, station} = setupWithFakeStation(snapshotWithO2);
-        station.queryState.mockResolvedValue(snapshotWithO2);
+describe('Tion platform on the backend interface', () => {
+    test('a snapshot creates the expected accessories', async () => {
+        const {hbApi, backend} = setupWithBackend();
         hbApi.send('didFinishLaunching');
         await flushPromises();
+        backend.emitSnapshot(o2Snapshot());
         expect(hbApi.registerPlatformAccessories).toHaveBeenCalled();
+        const registered = hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
+        expect(registered.map(accessory => accessory.context.id)).toContain('mac:aabbccddeeff');
+    });
+
+    test('repeated identical snapshots are idempotent', async () => {
+        const {hbApi, backend} = setupWithBackend();
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(o2Snapshot());
+        backend.emitSnapshot(o2Snapshot());
+        expect(hbApi.registerPlatformAccessories).toHaveBeenCalledTimes(1);
+        expect(hbApi.unregisterPlatformAccessories).not.toHaveBeenCalled();
+    });
+
+    test('the same MAC from two backends yields the same accessory UUID', async () => {
+        const a = setupWithBackend();
+        const b = setupWithBackend();
+        a.hbApi.send('didFinishLaunching');
+        b.hbApi.send('didFinishLaunching');
+        await flushPromises();
+        a.backend.emitSnapshot(o2Snapshot());
+        b.backend.emitSnapshot(o2Snapshot());
+        const aAccessories = a.hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
+        const bAccessories = b.hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
+        expect(aAccessories.map(accessory => accessory.UUID).sort()).toEqual(
+            bAccessories.map(accessory => accessory.UUID).sort()
+        );
+    });
+
+    test('a station without a backlight capability has no Switch service', async () => {
+        const {hbApi, backend, homebridge} = setupWithBackend();
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(stationSnapshot());
+        const registered = hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
+        expect(registered[0].getService(homebridge.hap.Service.Switch)).toBeUndefined();
+    });
+
+    test('an existing backlight Switch on a local station is removed once', async () => {
+        const services = new MockHomebridge().hap.Service;
+        const stationAcc = cachedAccessory('MagicAir', 'uuid-station', 'AA:BB:CC:DD:EE:FF');
+        stationAcc.addService(services.Switch, 'Подсветка');
+        const {platform, hbApi, backend} = setupWithBackend();
+        platform.loadCachedAccessory(stationAcc);
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(stationSnapshot());
+        backend.emitSnapshot(stationSnapshot());
+        expect(stationAcc.removeService).toHaveBeenCalledTimes(1);
+    });
+
+    test('a station with a backlight capability gains a Switch service', async () => {
+        const {hbApi, backend, homebridge} = setupWithBackend();
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(snapshotWithBacklightStation);
+        const registered = hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
+        expect(registered[0].getService(homebridge.hap.Service.Switch)).toBeDefined();
+    });
+
+    test('a cloud 4S gains backlight and sound switches and forwards their commands', async () => {
+        const {hbApi, backend, homebridge} = setupWithBackend();
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(snapshotWith4S);
+
+        const registered = hbApi.registerPlatformAccessories.mock.calls[0][2] as IHomebridgeAccessory[];
+        const main = registered.find(accessory => accessory.getService(homebridge.hap.Service.AirPurifier))!;
+        const outside = registered.find(
+            accessory =>
+                accessory.getService(homebridge.hap.Service.TemperatureSensor) &&
+                !accessory.getService(homebridge.hap.Service.AirPurifier)
+        )!;
+        const switchService = homebridge.hap.Service.Switch;
+        const onCharacteristic = homebridge.hap.Characteristic.On;
+        const backlight = main.getServiceById(switchService, 'backlight');
+        const sound = main.getServiceById(switchService, 'sound');
+        expect(backlight).toBeDefined();
+        expect(sound).toBeDefined();
+        expect(backlight).not.toBe(sound);
+        expect(backlight.getCharacteristic(onCharacteristic).value).toBe(1);
+        expect(sound.getCharacteristic(onCharacteristic).value).toBe(0);
+
+        // The outside-temperature accessory never gains the capability switches.
+        expect(outside).toBeDefined();
+        expect(outside.getServiceById(switchService, 'backlight')).toBeUndefined();
+        expect(outside.getServiceById(switchService, 'sound')).toBeUndefined();
+        expect(outside.getService(switchService)).toBeUndefined();
+        const recirculation = main.getServiceById(switchService, 'recirculation');
+        expect(recirculation).toBeDefined();
+        expect(recirculation).not.toBe(backlight);
+        expect(recirculation).not.toBe(sound);
+
+        // A second identical snapshot must not duplicate services.
+        backend.emitSnapshot(snapshotWith4S);
+        expect(main.getServiceById(switchService, 'backlight')).toBe(backlight);
+        expect(main.getServiceById(switchService, 'sound')).toBe(sound);
+
+        await new Promise<void>((resolve, reject) =>
+            backlight
+                .getCharacteristic(onCharacteristic)
+                .events.set(0, (err: any) => (err ? reject(err) : resolve()))
+        );
+        expect(backend.execute).toHaveBeenCalledWith('mac:aabbccddeeff', {type: 'setBacklight', on: false});
+
+        await new Promise<void>((resolve, reject) =>
+            sound.getCharacteristic(onCharacteristic).events.set(1, (err: any) => (err ? reject(err) : resolve()))
+        );
+        expect(backend.execute).toHaveBeenCalledWith('mac:aabbccddeeff', {type: 'setSound', on: true});
     });
 
     test('MAC migration re-keys both breezer accessories', async () => {
         const main = cachedAccessory('Breezer', 'uuid-main', 'AA:BB:CC:DD:EE:FF');
         const outside = cachedAccessory('Breezer', 'uuid-outside', 'AA:BB:CC:DD:EE:FF');
-        const {platform, hbApi, station} = setupWithFakeStation(snapshotWithO2);
+        const {platform, hbApi, backend} = setupWithBackend();
         platform.loadCachedAccessory(main);
         platform.loadCachedAccessory(outside);
-        station.queryState.mockResolvedValue(snapshotWithO2);
         hbApi.send('didFinishLaunching');
         await flushPromises();
+        backend.emitSnapshot(o2Snapshot());
         expect(main.context.id).toBe('mac:aabbccddeeff');
         expect(outside.context.id).toBe('mac:aabbccddeeff');
         expect(hbApi.updatePlatformAccessories).toHaveBeenCalledWith(expect.arrayContaining([main, outside]));
     });
 
-    test('migration removes the station backlight switch', async () => {
-        const homebridge = new MockHomebridge();
-        const services = homebridge.hap.Service;
-        const stationAcc = cachedAccessory('MagicAir', 'uuid-station', 'AA:BB:CC:DD:EE:FF');
-        stationAcc.addService(services.Switch, 'Подсветка');
-        const {platform, hbApi, station} = setupWithFakeStation(snapshotWithStation);
-        platform.loadCachedAccessory(stationAcc);
-        station.queryState.mockResolvedValue(snapshotWithStation);
-        hbApi.send('didFinishLaunching');
-        await flushPromises();
-        expect(stationAcc.removeService).toHaveBeenCalled();
-    });
-
     test('unmatched cached accessories are unregistered', async () => {
         const orphan = cachedAccessory('Old', 'uuid-old', '11:22:33:44:55:66');
-        const {platform, hbApi, station} = setupWithFakeStation(snapshotWithO2);
+        const {platform, hbApi, backend} = setupWithBackend();
         platform.loadCachedAccessory(orphan);
-        station.queryState.mockResolvedValue(snapshotWithO2);
         hbApi.send('didFinishLaunching');
         await flushPromises();
+        backend.emitSnapshot(o2Snapshot());
         expect(hbApi.unregisterPlatformAccessories).toHaveBeenCalledWith('homebridge-tion', 'Tion', [orphan]);
     });
 
-    test('query failure marks accessories unreachable and recovery clears it', async () => {
-        const {platform, accessory, station} = setupWithFakeStation(snapshotWithO2);
-        station.queryState.mockRejectedValueOnce(new Error('timeout'));
-        await platform['poll']();
+    test('degraded health marks accessories unreachable and a snapshot restores them', async () => {
+        const {platform, hbApi, backend} = setupWithBackend();
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(o2Snapshot());
+        const devices = platform['devices'] as Map<string, any>;
+        const breezer = Array.from(devices.values())[0];
+        const accessory = breezer.accessories[0];
+        expect(accessory.reachable).toBe(true);
+        backend.emitHealth({state: 'degraded', message: 'timeout'});
         expect(accessory.reachable).toBe(false);
-        station.queryState.mockResolvedValue(snapshotWithO2);
-        await platform['poll']();
+        backend.emitSnapshot(o2Snapshot());
         expect(accessory.reachable).toBe(true);
     });
 
-    test('six consecutive query failures log the combined cause and keep a 60s probe', async () => {
-        jest.useFakeTimers();
-        const {platform, hbApi, station, log} = setupWithFakeStation(snapshotWithO2);
-        station.queryState.mockRejectedValue(new Error('timeout'));
+    test('auth-required health logs the tion-login remedy', async () => {
+        const {hbApi, backend, log} = setupWithBackend();
         hbApi.send('didFinishLaunching');
-        for (let i = 0; i < 6; i++) {
-            await flushMicrotasks();
-            jest.advanceTimersByTime(60_000);
-            await flushMicrotasks();
-        }
+        await flushPromises();
+        backend.emitHealth({state: 'auth-required'});
         const message = log.error.mock.calls.map((call: any[]) => call.join(' ')).join(' ');
-        expect(message).toContain('hash');
-        expect(message).toContain('local control');
-        expect(message).toContain('network');
+        expect(message).toContain('tion-login');
     });
 
-    test('manual breezer command forces an auto zone to manual first', async () => {
-        const autoSnapshot = {
-            ...snapshotWithO2,
-            zones: [{...snapshotWithO2.zones[0], mode: 'auto' as const}],
-        };
-        const {platform, station} = setupWithFakeStation(autoSnapshot);
-        const o2 = autoSnapshot.devices.find(d => d.model === 'breezerO2')! as BreezerState;
-        await platform['setBreezerSettings'](o2, {speed: 3});
-        expect(station.sendCommand.mock.calls.map(c => c[0])).toEqual([0x4017, 0x4021]);
+    test('commands are forwarded to the backend', async () => {
+        const {platform, hbApi, backend, homebridge} = setupWithBackend();
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(o2Snapshot());
+        const devices = platform['devices'] as Map<string, any>;
+        const breezer = Array.from(devices.values())[0];
+        const accessory = breezer.accessories[0];
+        const active = accessory
+            .getService(homebridge.hap.Service.AirPurifier)
+            .getCharacteristic(homebridge.hap.Characteristic.Active);
+        await new Promise<void>((resolve, reject) =>
+            active.events.set(0, (err: any) => (err ? reject(err) : resolve()))
+        );
+        expect(backend.execute).toHaveBeenCalledWith('mac:aabbccddeeff', {type: 'setOnOff', on: false});
+    });
+
+    test('a rejected command rolls the characteristic back', async () => {
+        jest.useFakeTimers();
+        const {platform, backend, homebridge} = setupWithBackend();
+        platform.applySnapshot(o2Snapshot());
+        const devices = platform['devices'] as Map<string, any>;
+        const breezer = Array.from(devices.values())[0];
+        const accessory = breezer.accessories[0];
+        const active = accessory
+            .getService(homebridge.hap.Service.AirPurifier)
+            .getCharacteristic(homebridge.hap.Characteristic.Active);
+        backend.execute.mockRejectedValueOnce(new Error('boom'));
+        await new Promise<void>(resolve => {
+            active.events.set(0, () => resolve());
+        });
+        jest.advanceTimersByTime(100);
+        expect(active.value).toBe(1);
     });
 
     test('a device missing from the snapshot is unregistered', async () => {
-        const {platform, hbApi, station} = setupWithFakeStation(snapshotWithO2);
-        // First poll creates the O2; then a snapshot without the O2 removes it.
-        station.queryState
-            .mockResolvedValueOnce(snapshotWithO2)
-            .mockResolvedValueOnce({zones: snapshotWithO2.zones, devices: []});
-        await platform['poll']();
-        await platform['poll']();
-        expect(hbApi.unregisterPlatformAccessories).toHaveBeenCalled();
-    });
-
-    test('an apply failure after the first poll retries and recovers', async () => {
-        jest.useFakeTimers();
-        const {platform, hbApi, station} = setupWithFakeStation(snapshotWithO2);
-        const applySnapshot = jest.spyOn(platform as any, 'applySnapshot');
-        applySnapshot.mockImplementationOnce(() => {
-            throw new Error('boom');
-        });
-        station.queryState.mockResolvedValue(snapshotWithO2);
+        const {hbApi, backend} = setupWithBackend();
         hbApi.send('didFinishLaunching');
-        await flushMicrotasks();
-        expect(station.queryState).toHaveBeenCalledTimes(1);
-        expect((platform as any).pollTimer).toBeUndefined();
-
-        jest.advanceTimersByTime(1000);
-        await flushMicrotasks();
-        expect(station.queryState).toHaveBeenCalledTimes(2);
-        expect((platform as any).pollTimer).toBeDefined();
-    });
-
-    test('an in-flight poll resolving after shutdown does not re-arm polling', async () => {
-        jest.useFakeTimers();
-        const {platform, station} = setupWithFakeStation(snapshotWithO2);
-        let resolveQuery: (value: StationSnapshot) => void = () => undefined;
-        station.queryState.mockImplementation(
-            () =>
-                new Promise<StationSnapshot>(resolve => {
-                    resolveQuery = resolve;
-                })
-        );
-        const poll = platform['poll']();
-        platform['shutdown']();
-        resolveQuery(snapshotWithO2);
-        await poll;
-        await flushMicrotasks();
-        expect((platform as any).pollTimer).toBeUndefined();
-        expect((platform as any).retryTimer).toBeUndefined();
+        await flushPromises();
+        backend.emitSnapshot(o2Snapshot());
+        backend.emitSnapshot({devices: []});
+        expect(hbApi.unregisterPlatformAccessories).toHaveBeenCalled();
     });
 });

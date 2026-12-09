@@ -16,25 +16,41 @@
           "required": "Пожалуйста, укажите имя плагина"
         }
       },
-      "stationMac": {
-        "title": "MAC-адрес станции",
-        "description": "Необязательно. Укажите, если в локальной сети найдено несколько станций Tion. Например, AA:BB:CC:DD:EE:FF.",
-        "placeholder": "например, AA:BB:CC:DD:EE:FF",
-        "type": "string"
+      "transport": {
+        "title": "Транспорт",
+        "description": "Способ подключения. local — по локальной сети, нужен localHash (команда tion-local-hash). cloud — через облако Tion, один раз выполните tion-login. Если не указан, плагин выбирает local при наличии localHash, иначе cloud при наличии файла входа tion-login.",
+        "type": "string",
+        "enum": [
+          "local",
+          "cloud"
+        ]
       },
       "localHash": {
         "title": "Локальный хеш",
-        "description": "8 шестнадцатеричных символов. Получите значение командой tion-local-hash и вставьте его сюда. Это единственный секрет плагина.",
+        "description": "8 шестнадцатеричных символов. Обязателен для транспорта local: получите значение командой tion-local-hash и вставьте его сюда. Для транспорта cloud не используется.",
         "placeholder": "например, aabbccdd",
         "type": "string",
         "format": "password",
         "pattern": "^[0-9a-fA-F]{8}$",
         "minLength": 8,
-        "maxLength": 8,
-        "required": true,
-        "validationMessages": {
-          "required": "Пожалуйста, укажите локальный хеш, полученный командой tion-local-hash"
-        }
+        "maxLength": 8
+      },
+      "stationMac": {
+        "title": "MAC-адрес станции",
+        "description": "Необязательно, только для транспорта local. Укажите, если в локальной сети найдено несколько станций Tion. Например, AA:BB:CC:DD:EE:FF.",
+        "placeholder": "например, AA:BB:CC:DD:EE:FF",
+        "type": "string"
+      },
+      "homeName": {
+        "title": "Дом (облако)",
+        "description": "Необязательно, только для транспорта cloud. Название дома в аккаунте Tion; выбирает, устройства какого дома показывать. Для транспорта local игнорируется.",
+        "type": "string"
+      },
+      "cloudEmail": {
+        "title": "Email аккаунта (облако)",
+        "description": "Необязательно, только для транспорта cloud. Если указан, плагин предупредит, когда файл входа tion-login принадлежит другому аккаунту. Пароль не хранится: вход выполняет команда tion-login.",
+        "type": "string",
+        "format": "email"
       },
       "co2Threshold": {
         "title": "Предельный уровень CO2, ppm",
@@ -52,19 +68,18 @@
       },
       "pollInterval": {
         "title": "Интервал опроса станции, с",
-        "description": "Как часто плагин запрашивает состояние станции по локальной сети",
+        "description": "Только для транспорта local: как часто плагин запрашивает состояние станции по локальной сети. Для транспорта cloud не используется и удаляется.",
         "type": "integer",
         "default": 10,
         "minimum": 5,
         "maximum": 60
       },
       "requestTimeout": {
-        "title": "Таймаут запросов к станции, мс",
-        "description": "Таймаут, по истечении которого запрос к станции по локальной сети принудительно завершается с ошибкой",
+        "title": "Таймаут запросов, мс",
+        "description": "Таймаут запроса к станции или облаку. local: 1000–10000 мс (по умолчанию 3000), cloud: 1000–60000 мс (по умолчанию 30000). Для local значения вне диапазона 1000–10000 заменяются значением по умолчанию 3000.",
         "type": "integer",
-        "default": 3000,
         "minimum": 1000,
-        "maximum": 10000
+        "maximum": 60000
       }
     }
   },
@@ -74,6 +89,14 @@
       "flex-flow": "row wrap",
       "items": [
         "name",
+        "transport"
+      ]
+    },
+    {
+      "type": "flex",
+      "flex-flow": "row wrap",
+      "items": [
+        "localHash",
         "stationMac"
       ]
     },
@@ -81,7 +104,8 @@
       "type": "flex",
       "flex-flow": "row wrap",
       "items": [
-        "localHash"
+        "homeName",
+        "cloudEmail"
       ]
     },
     {

@@ -1,10 +1,11 @@
 {
   "name": "homebridge-tion",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Homebridge plugin to control Tion breezers",
   "main": "./dist/index.js",
   "bin": {
-    "tion-local-hash": "dist/login/hash-cli.js"
+    "tion-local-hash": "dist/login/hash-cli.js",
+    "tion-login": "dist/login/cli.js"
   },
   "config": {
     "ghooks": {
@@ -25,7 +26,7 @@
     "prettier": "prettier --write --config ./.prettierrc src/**/*.ts",
     "test": "jest",
     "build": "ttsc",
-    "postbuild": "node -e \"require('fs').chmodSync('dist/login/hash-cli.js', 0o755)\"",
+    "postbuild": "node -e \"for (const f of ['dist/login/hash-cli.js','dist/login/cli.js']) require('fs').chmodSync(f, 0o755)\"",
     "preversion": "npm run type-check && npm run lint && npm run test && npm run build",
     "postversion": "git push && git push --tags"
   },
@@ -69,6 +70,7 @@
   "devDependencies": {
     "@types/jest": "^26.0.24",
     "@types/node": "18.19.0",
+    "@types/ws": "8.5.14",
     "ghooks": "^2.0.4",
     "jest": "^26.6.3",
     "lint-staged": "^10.5.4",
@@ -81,5 +83,8 @@
     "tslint-plugin-prettier": "^2.3.0",
     "ttypescript": "^1.5.13",
     "typescript": "^4.5.5"
+  },
+  "dependencies": {
+    "ws": "8.18.0"
   }
 }
