@@ -20,6 +20,7 @@ export interface IHomebridgeAccessory {
     updateCharacteristic: (characteristic: any, value: any) => any;
     addService: (service: any, name: string) => any;
     getService: (service: any) => any;
+    removeService?: (service: any) => void;
     setPower: (on: boolean) => any;
     reachable: boolean;
     displayName: string;
@@ -41,6 +42,7 @@ export interface ILog {
 export interface IHomebridgeApi {
     registerPlatformAccessories: (identifier: string, name: string, accessories: any[]) => void;
     unregisterPlatformAccessories: (identifier: string, name: string, accessories: any[]) => void;
+    updatePlatformAccessories?: (accessories: IHomebridgeAccessory[]) => void;
     on: (eventName: string, callback: () => void) => void;
 }
 

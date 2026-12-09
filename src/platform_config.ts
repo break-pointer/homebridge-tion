@@ -3,96 +3,116 @@ import {IHomebridgePlatformConfig, ILog} from 'homebridge/framework';
 export const PluginName = 'homebridge-tion';
 export const PlatformName = 'Tion';
 
+const DEFAULT_NAME = 'Tion';
+const LOCAL_HASH_PATTERN = /^[0-9a-fA-F]{8}$/;
+const REMOVED_FIELDS = ['userName', 'password', 'homeName', 'stationName', 'apiRequestTimeout', 'getStateDebounce'];
+
 export interface ITionPlatformConfig extends IHomebridgePlatformConfig {
     name: string;
-    stationName?: string; // deprecated since 1.0.4
-    homeName: string;
-    userName: string;
-    password: string;
-    co2Threshold: number;
-    apiRequestTimeout: number;
-    percentSpeed: boolean;
-    getStateDebounce: number;
+    localHash: string; // 8 hex chars, the 4-byte hash in the exact byte order sent to the station
+    stationMac?: string;
+    co2Threshold: number; // 0..2500, default 800
+    percentSpeed: boolean; // default false
+    pollInterval: number; // 5..60 seconds, default 10
+    requestTimeout: number; // 1000..10000 ms, default 3000
+}
+
+export function parseLocalHash(value: string): Buffer {
+    if (typeof value !== 'string' || !LOCAL_HASH_PATTERN.test(value)) {
+        throw new Error('Invalid local hash: expected 8 hexadecimal characters');
+    }
+
+    return Buffer.from(value, 'hex');
 }
 
 export function validate(log: ILog, config: ITionPlatformConfig): boolean {
-    if (!config.userName || !config.password) {
-        log.error('config has invalid credentials');
+    if (!config || typeof config.localHash !== 'string' || !LOCAL_HASH_PATTERN.test(config.localHash)) {
+        log.error('config.localHash is missing or invalid; run tion-local-hash to get it');
         return false;
     }
 
     return true;
 }
 
-export function sanitize(log: ILog, config: ITionPlatformConfig): ITionPlatformConfig {
+export function sanitize(log: ILog, config: any): ITionPlatformConfig {
+    sanitizeName(log, config);
+    removeCloudFields(log, config);
+    sanitizeLocalHash(config);
+    sanitizeStationMac(log, config);
+
+    config.co2Threshold = integerInRange(log, config, 'co2Threshold', 0, 2500, 800);
+    config.percentSpeed = booleanOrDefault(log, config, 'percentSpeed', false);
+    config.pollInterval = integerInRange(log, config, 'pollInterval', 5, 60, 10);
+    config.requestTimeout = integerInRange(log, config, 'requestTimeout', 1000, 10000, 3000);
+
+    return config;
+}
+
+function sanitizeName(log: ILog, config: any): void {
     if (!config.name || typeof config.name !== 'string') {
-        log.warn(`config.name has incompatible value, setting "Tion"`);
-        Object.assign(config, {name: 'Tion'});
+        log.warn('config.name has incompatible value, setting "Tion"');
+        config.name = DEFAULT_NAME;
     }
-    if (config.stationName) {
-        if (!config.homeName) {
-            config.homeName = config.stationName;
+}
+
+function removeCloudFields(log: ILog, config: any): void {
+    for (const field of REMOVED_FIELDS) {
+        if (!(field in config)) {
+            continue;
         }
 
-        delete config.stationName;
-    }
-    if ('homeName' in config && typeof config.homeName !== 'string') {
-        log.warn(`config.homeName has incompatible value, removing`);
-        // @ts-expect-error The operand of a 'delete' operator must be optional.
-        delete config.homeName;
-    }
-    if ('userName' in config && typeof config.userName !== 'string') {
-        log.warn(`config.userName has incompatible value, removing`);
-        // @ts-expect-error The operand of a 'delete' operator must be optional.
-        delete config.userName;
-    }
-    if ('password' in config && typeof config.password !== 'string') {
-        log.warn(`config.password has incompatible value, removing`);
-        // @ts-expect-error The operand of a 'delete' operator must be optional.
-        delete config.password;
-    }
-    if ('co2Threshold' in config) {
-        if (!Number.isInteger(config.co2Threshold) || config.co2Threshold < 0 || config.co2Threshold > 2500) {
-            log.warn(`config.co2Threshold has incompatible value, setting 800`);
-            Object.assign(config, {co2Threshold: 800});
+        if (field === 'homeName') {
+            log.warn('config.homeName is no longer supported; set stationMac to choose the station');
+        } else {
+            log.warn(`config.${field} is no longer supported in local mode, removing`);
         }
-    } else {
-        Object.assign(config, {co2Threshold: 800});
+        delete config[field];
     }
-    if ('apiRequestTimeout' in config) {
-        if (
-            !Number.isInteger(config.apiRequestTimeout) ||
-            config.apiRequestTimeout < 1000 ||
-            config.apiRequestTimeout > 30000
-        ) {
-            log.warn(`config.apiRequestTimeout has incompatible value, setting 1500`);
-            Object.assign(config, {apiRequestTimeout: 1500});
-        }
-    } else {
-        Object.assign(config, {apiRequestTimeout: 1500});
+}
+
+function sanitizeLocalHash(config: any): void {
+    if (typeof config.localHash === 'string') {
+        config.localHash = config.localHash.trim();
     }
-    if ('percentSpeed' in config) {
-        if (
-            config.percentSpeed !== false &&
-            config.percentSpeed !== true
-        ) {
-            log.warn(`config.percentSpeed has incompatible value, setting false`);
-            Object.assign(config, {percentSpeed: false});
-        }
-    } else {
-        Object.assign(config, {percentSpeed: false});
+}
+
+function sanitizeStationMac(log: ILog, config: any): void {
+    if (!('stationMac' in config)) {
+        return;
     }
-    if ('getStateDebounce' in config) {
-        if (
-            !Number.isInteger(config.getStateDebounce) ||
-            config.getStateDebounce < 1000 ||
-            config.getStateDebounce > 30000
-        ) {
-            log.warn(`config.getStateDebounce has incompatible value, setting 5000`);
-            Object.assign(config, {getStateDebounce: 5000});
-        }
-    } else {
-        Object.assign(config, {getStateDebounce: 5000});
+    if (typeof config.stationMac !== 'string' || config.stationMac.trim() === '') {
+        log.warn('config.stationMac has incompatible value, removing');
+        delete config.stationMac;
+        return;
     }
-    return config;
+
+    config.stationMac = config.stationMac.trim();
+}
+
+function integerInRange(log: ILog, config: any, field: string, min: number, max: number, fallback: number): number {
+    if (!(field in config)) {
+        return fallback;
+    }
+
+    const value = config[field];
+    if (!Number.isInteger(value) || value < min || value > max) {
+        log.warn(`config.${field} has incompatible value, setting ${fallback}`);
+        return fallback;
+    }
+
+    return value;
+}
+
+function booleanOrDefault(log: ILog, config: any, field: string, fallback: boolean): boolean {
+    if (!(field in config)) {
+        return fallback;
+    }
+
+    const value = config[field];
+    if (value !== true && value !== false) {
+        log.warn(`config.${field} has incompatible value, setting ${fallback}`);
+        return fallback;
+    }
+
+    return value;
 }

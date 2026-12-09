@@ -7,17 +7,22 @@ import {
     UuidGen,
 } from 'homebridge/framework';
 import {TionPlatform} from 'platform';
-import {ITionPlatformConfig, PluginName, PlatformName, sanitize, validate} from 'platform_config';
-import {TionFilesystemAuthStorage, TionAuthApi} from 'tion/auth';
-import {TionApi} from 'tion/api';
-import {TionDevicesFactory} from 'tion/devices/factory';
+import {
+    ITionPlatformConfig,
+    PluginName,
+    PlatformName,
+    parseLocalHash,
+    sanitize,
+    validate,
+} from 'platform_config';
+import {LocalStation} from 'local/station';
+import {DevicesFactory} from 'devices/factory';
 import {AccessoriesFactory} from 'accessories_factory';
 
 let GenerateUuid: UuidGen;
 let Service: any;
 let Characteristic: any;
 let Accessory: any;
-let User: any;
 
 class TionPlatformWrapper extends HomebridgePlatform {
     private readonly instance: TionPlatform;
@@ -37,18 +42,22 @@ class TionPlatformWrapper extends HomebridgePlatform {
             return;
         }
 
-        if (!validate(log, sanitize(log, config))) {
+        const sanitized = sanitize(log, config);
+        if (!validate(log, sanitized)) {
             this.log.error('config invalid, stopping platform');
             return;
         }
 
-        const authStorage = new TionFilesystemAuthStorage(log, User.persistPath());
-        const authApi = new TionAuthApi(log, config, authStorage);
-        const api = new TionApi(log, config, authApi);
-        const devicesFactory = new TionDevicesFactory(log, config, api, Service, Characteristic);
+        const station = new LocalStation({
+            log,
+            hash: parseLocalHash(sanitized.localHash),
+            stationMac: sanitized.stationMac,
+            timeoutMs: sanitized.requestTimeout,
+        });
+        const devicesFactory = new DevicesFactory(log, sanitized, Service, Characteristic);
         const accessoriesFactory = new AccessoriesFactory(log, Service, Characteristic, Accessory, GenerateUuid);
 
-        this.instance = new TionPlatform(log, hbApi, api, devicesFactory, accessoriesFactory);
+        this.instance = new TionPlatform(log, hbApi, station, sanitized, devicesFactory, accessoriesFactory);
     }
 
     public configureAccessory = (accessory: IHomebridgeAccessory) => {
@@ -61,7 +70,6 @@ export default (homebridge: IHomebridge): void => {
     Service = homebridge.hap.Service;
     Characteristic = homebridge.hap.Characteristic;
     Accessory = homebridge.platformAccessory;
-    User = homebridge.user;
 
     homebridge.registerPlatform(PluginName, PlatformName, TionPlatformWrapper, true);
 };
