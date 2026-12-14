@@ -1,137 +1,144 @@
-# How the MagicAir local mode was found
+# Как был найден локальный режим MagicAir
 
-This is the history behind `homebridge-tion`'s local transport: how a hidden
-UDP mode was discovered in the Tion MagicAir Android app, how the protocol was
-worked out, and how it was verified against real hardware. It ends with the
-account migration that retired the mode for migrated accounts.
+Это история локального транспорта `homebridge-tion`: как в приложении Tion
+MagicAir был обнаружен скрытый UDP-режим, как был разобран протокол и как он
+проверялся на реальной станции. Заканчивается всё миграцией учётной записи,
+которая этот режим для мигрированных аккаунтов отключила.
 
-The work was done on the owner's own station and account, using an app
-package the owner already had. No Tion service was attacked or bypassed; the
-mode is a feature the firmware already exposed.
+Работа велась на собственной станции и учётной записи владельца, по пакету
+приложения, который у него уже был. Ни один сервис Tion не атаковался и не
+обходился: режим — это возможность, которая уже была в прошивке.
 
-## Timeline
+## Хронология
 
-- **Before 2.0.0** — the plugin used the old Tion REST cloud
-  (`api2.magicair.tion.ru`). That API was retired and stopped updating.
-- **Late 2026** — static analysis of the MagicAir Android app (1.17.1) found
-  an undocumented local UDP mode. The protocol and the local credential
-  ("local hash") were reconstructed and verified on the live station.
-- **2.0.0** — the plugin was rewritten as local-only. No account, no cloud;
-  discovery and polling happen entirely on the LAN.
-- **December 2026** — Tion moved accounts to the new MagicAir 4 cloud. After
-  the owner's account was migrated, the station stopped answering on the LAN
-  — not merely with a new hash, but to discovery as well. **3.0.0** therefore
-  added the new cloud transport and kept local mode for accounts where it
-  still answers.
+- **2019** — при разборе приложения MagicAir (версия 1.17.1) в нём был найден
+  недокументированный локальный UDP-режим. Протокол и локальный учётный
+  параметр («локальный хеш») удалось восстановить, но из-за нехватки времени
+  реализация в плагине тогда не была сделана.
+- **До 2.0.0** — плагин работал через старый REST-облачный API Tion
+  (`api2.magicair.tion.ru`). Этот API был закрыт и перестал обновлять данные.
+- **2026** — к найденному в 2019 году материалу пришлось вернуться: протокол
+  был заново проверен на живой станции, и появилась версия **2.0.0**:
+  плагин стал локальным. Без учётной записи и без облака — поиск станции и
+  опрос состояния целиком в локальной сети.
+- **Декабрь 2026** — Tion перевёл аккаунты в новое облако MagicAir 4. После
+  миграции учётной записи владельца станция перестала отвечать в локальной
+  сети — не просто с другим хешем, а вообще на поиск станции. Поэтому в
+  **3.0.0** появился облачный транспорт, а локальный остался для аккаунтов,
+  где станция ещё отвечает.
 
-## 1. The hint in the app
+## 1. Подсказка в приложении
 
-The app's UI only offers cloud operation, but its code contains a second
-transport that the UI never exposes:
+Интерфейс приложения умеет работать только через облако, но в его коде есть
+второй транспорт, который интерфейс никогда не показывает:
 
-- UDP frames on port **50310**, addressed to a station on the LAN.
-- A 4-byte credential the app calls the **local hash**.
-- A provisioning call, `InitBaseStationUdpRequest`, that writes the
-  location and station GUIDs into the station; `SetServerSettingsUdpRequest`
-  only carries the cloud server address and port.
+- UDP-кадры на порту **50310**, адресованные станции в локальной сети;
+- 4-байтовый учётный параметр, который приложение называет **локальным
+  хешем**;
+- вызов инициализации `InitBaseStationUdpRequest`, который записывает в
+  станцию GUID дома и GUID станции; `SetServerSettingsUdpRequest` передаёт
+  только адрес и порт облачного сервера.
 
-That was enough to know the mode existed, but not enough to use it: the hash
-is not shown anywhere in the UI, and the app has no screen that sends the
-local frames.
+Этого хватало, чтобы понять, что режим существует, но не чтобы им
+пользоваться: хеш нигде не показывается в интерфейсе, и ни один экран
+приложения не отправляет локальные кадры.
 
-## 2. The frame format
+## 2. Формат кадра
 
-Every packet is one frame:
+Каждый пакет — один кадр:
 
-| Offset | Size | Field |
+| Смещение | Размер | Поле |
 |---|---|---|
-| 0 | 2 | total frame length, little-endian (header + body + CRC) |
-| 2 | 4 | magic `0xEB2BBC99`, little-endian |
-| 6 | 4 | request id, random, little-endian |
-| 10 | 2 | frame code |
-| 12 | n | body |
-| 12+n | 2 | CRC-16/CCITT over the header and body, big-endian |
+| 0 | 2 | полная длина кадра, little-endian (заголовок + тело + CRC) |
+| 2 | 4 | магия `0xEB2BBC99`, little-endian |
+| 6 | 4 | идентификатор запроса, случайный, little-endian |
+| 10 | 2 | код кадра |
+| 12 | n | тело |
+| 12+n | 2 | CRC-16/CCITT по заголовку и телу, big-endian |
 
-Frame codes used by the plugin (`src/local/protocol.ts`):
+Коды кадров, которые использует плагин (`src/local/protocol.ts`):
 
-| Code | Meaning |
+| Код | Значение |
 |---|---|
-| `0x4000` / `0x4001` | discovery broadcast / response |
-| `0x400d` / `0x400e` | Wi-Fi state request / response |
-| `0x4013` | system state request (body = the 4-byte local hash) |
-| `0x4014` / `0x4015` / `0x4016` | system state, first / middle / last fragment |
-| `0x4017` | set zone mode (off / manual / auto) |
-| `0x4019` / `0x401a` | device on / off |
-| `0x4021` / `0x4023` | breezer O2 / 3S settings |
-| `0x4024` | reset filter |
-| `0x4300` / `0x4301` | command success / error |
+| `0x4000` / `0x4001` | широковещательный поиск / ответ |
+| `0x400d` / `0x400e` | запрос / ответ состояния Wi-Fi |
+| `0x4013` | запрос состояния системы (тело = 4-байтовый локальный хеш) |
+| `0x4014` / `0x4015` / `0x4016` | состояние системы: первый / средний / последний фрагмент |
+| `0x4017` | задать режим зоны (off / manual / auto) |
+| `0x4019` / `0x401a` | включить / выключить устройство |
+| `0x4021` / `0x4023` | настройки бризера O2 / 3S |
+| `0x4024` | сбросить фильтр |
+| `0x4300` / `0x4301` | команда выполнена / ошибка |
 
-Discovery is unauthenticated: a `0x4000` broadcast with an empty body makes
-every station answer with its MAC, device type and firmware. Everything else
-needs the local hash, which is the body of the `0x4013` state request.
+Поиск не требует авторизации: широковещательный кадр `0x4000` с пустым телом
+заставляет каждую станцию ответить своим MAC, типом устройства и версией
+прошивки. Всё остальное требует локального хеша — он передаётся телом
+запроса состояния `0x4013`.
 
-## 3. The state record
+## 3. Запись состояния
 
-The `0x4014`–`0x4016` fragments concatenate into one buffer of records. Each
-record starts with a 6-byte header whose type is `0x100` (zone) or `0x101`
-(device); strings are UTF-16LE.
+Фрагменты `0x4014`–`0x4016` склеиваются в один буфер записей. Каждая запись
+начинается с 6-байтового заголовка, тип которого — `0x100` (зона) или
+`0x101` (устройство); строки в UTF-16LE.
 
-The device record is a fixed 136-byte base payload followed by
-model-specific fields: type, firmware/hardware versions, a 6-byte MAC, zone
-id, online status, signal, a 15-character serial, a 40-byte name, then
-station or breezer values. The breezer part carries on/off, fan speed and
-max speed (limited by the station according to outside temperature), target
-temperature, indoor/outdoor temperatures, heater state, air-gate position,
-filter and run seconds, and error/remote flags. The zone record carries the
-zone name, mode and the auto-control limits.
+Запись устройства — это фиксированная базовая часть на 136 байт и
+специфичные для модели поля: тип, версии прошивки и аппаратуры, 6-байтовый
+MAC, идентификатор зоны, статус онлайн, сигнал, 15-символьный серийный
+номер, имя на 40 байт, затем значения станции или бризера. У бризера это
+включение, скорость и максимальная скорость (её ограничивает станция по
+уличной температуре), целевая температура, температуры внутри и снаружи,
+состояние нагревателя, положение заслонки, секунды работы и ресурс фильтра,
+флаги ошибок и дистанционного управления. Запись зоны хранит имя зоны,
+режим и пределы авторегулирования.
 
-The whole decoder now lives in `src/local/state.ts`, with tests against
-synthetic packets in `test/local/`.
+Готовый декодер лежит в `src/local/state.ts`, тесты — на синтетических
+пакетах в `test/local/`.
 
-## 4. The local hash
+## 4. Локальный хеш
 
-The hash is derived from two GUIDs the old cloud assigned to the account:
-the location GUID and the station GUID. The app converts each UUID to the
-station's byte order (the first three UUID fields are reversed; the last two
-are kept), concatenates the two 16-byte values and runs a 32-bit
-Jenkins-style hash over the result. The 4 bytes are sent little-endian.
+Хеш выводится из двух GUID, которые старый облачный аккаунт назначал дому и
+станции. Приложение переводит каждый UUID в байтовый порядок станции
+(первые три поля UUID разворачиваются, последние два остаются как есть),
+склеивает два 16-байтовых значения и считает по ним 32-битный хеш в стиле
+Дженкинса. Четыре байта результата отправляются little-endian.
 
-The implementation is `computeLocalHash` in `src/local/hash.ts`. The value is
-a credential: the plugin reads it only from the Homebridge config, never
-logs it, and the `tion-local-hash` helper can write it to a `0600` file
-instead of printing it.
+Реализация — `computeLocalHash` в `src/local/hash.ts`. Значение является
+учётным параметром: плагин читает его только из конфигурации Homebridge,
+никогда не пишет в лог, а помощник `tion-local-hash` умеет сохранять его в
+файл с правами `0600` вместо вывода на экран.
 
-## 5. Proving it on real hardware
+## 5. Проверка на реальной станции
 
-Three checks settled that the reconstruction was right:
+Правильность восстановления подтвердили три проверки:
 
-1. **Discovery.** A broadcast `0x4000` produced `0x4001` responses from the
-   station with the expected MAC and firmware.
-2. **State.** Sending the computed hash as the body of `0x4013` produced the
-   three state fragments, and the decoded values matched the Tion app
-   (temperatures, CO₂, fan speeds, filter life).
-3. **Commands.** Zone mode, breezer settings and on/off were sent and the
-   next state poll reflected them. Auto mode has to be switched to manual
-   first; the plugin does that before any manual command.
+1. **Поиск.** Широковещательный `0x4000` вызвал ответы `0x4001` от станции
+   с ожидаемыми MAC и версией прошивки.
+2. **Состояние.** Отправка вычисленного хеша телом `0x4013` дала три
+   фрагмента состояния, а декодированные значения совпали с приложением Tion
+   (температуры, CO₂, скорости вентилятора, ресурс фильтра).
+3. **Команды.** Режим зоны, настройки бризера и включение/выключение
+   отправлялись, и следующий опрос состояния их отражал. Перед ручной
+   командой авторежим нужно перевести в ручной; плагин делает это сам.
 
-One deployment bug is part of the history: the first 2.0.0 release opened a
-broadcast socket without enabling `SO_BROADCAST`, so discovery failed on the
-production host while working in tests. The fix and a regression test are in
-the local-first history.
+В историю вошёл и один сбой развёртывания: первая версия 2.0.0 открывала
+широковещательный сокет, не включив `SO_BROADCAST`, поэтому на рабочем хосте
+поиск не работал, хотя в тестах всё проходило. Исправление и регрессионный
+тест есть в истории local-first.
 
-## 6. What ended it
+## 6. Чем всё закончилось
 
-Migrating the account to the new MagicAir 4 cloud re-provisions the station.
-On the owner's station the local UDP service stopped answering entirely:
-ICMP still worked, but broadcast discovery, unicast discovery and state
-requests all went unanswered, and a passive listen on 50310 saw no packets.
-The old hash could not even be tested, because discovery itself was silent.
+Миграция учётной записи в новое облако MagicAir 4 переинициализирует
+станцию. На станции владельца локальная UDP-служба перестала отвечать
+полностью: ICMP ещё работал, но ни широковещательный, ни одноадресный поиск,
+ни запросы состояния не получали ответа, а пассивное прослушивание порта
+50310 не видело ни одного пакета. Старый хеш даже не удалось проверить —
+молчал сам поиск станции.
 
-That is why 3.0.0 offers two transports: cloud for migrated accounts (and for
-4S, station backlight and breezer backlight/sound), local for accounts where
-the station still answers. The plugin never switches between them on its own;
-`transport` chooses one.
+Поэтому в 3.0.0 два транспорта: облачный — для мигрированных аккаунтов (а
+также для 4S, подсветки станции и подсветки/звука бризера, где они есть), и
+локальный — для аккаунтов, где станция ещё отвечает. Плагин никогда не
+переключается между ними сам; транспорт выбирается полем `transport`.
 
-The README keeps the practical guidance: check local mode immediately after
-a migration, while the Tion app is still at hand, and fall back to
-`tion-login` if the station goes quiet.
+В README остаётся практический совет: проверяйте локальный режим сразу после
+миграции, пока приложение Tion под рукой, и переходите на `tion-login`, если
+станция замолчала.
