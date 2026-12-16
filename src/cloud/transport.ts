@@ -58,13 +58,16 @@ export class GrpcWebTransport {
     private readonly baseUrl: string;
     private readonly fetchImpl: typeof fetch;
     private readonly timeoutMs: number;
+    private readonly now: () => number;
     private serverTime?: number;
+    private serverOffsetMs?: number;
 
     public constructor(options: GrpcWebTransportOptions = {}) {
         const baseUrl = options.baseUrl === undefined ? DEFAULT_BASE_URL : options.baseUrl;
         this.baseUrl = baseUrl.replace(/\/+$/, '');
         this.fetchImpl = options.fetchImpl === undefined ? fetch : options.fetchImpl;
         this.timeoutMs = options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs;
+        this.now = options.now === undefined ? Date.now : options.now;
     }
 
     /**
@@ -109,11 +112,12 @@ export class GrpcWebTransport {
                 }
                 throw new GrpcTransportError(`gRPC-Web request ${path} failed: ${describeError(error)}`);
             }
+            // Even an HTTP error carries a fresh clock reading (Date or x-server-time-ms).
+            this.captureServerTime(response.headers);
             if (!response.ok) {
                 throw new GrpcTransportError(`gRPC-Web request ${path} failed with HTTP ${response.status}`);
             }
 
-            this.captureServerTime(response.headers);
             let raw: ArrayBuffer;
             try {
                 raw = await response.arrayBuffer();
@@ -131,12 +135,24 @@ export class GrpcWebTransport {
         return this.serverTime;
     }
 
+    /**
+     * Estimated current server time: the last header reading plus the local time
+     * elapsed since it was captured. The raw reading is stale between calls, so
+     * expiry checks must use this instead of `serverTimeMs()`.
+     */
+    public serverNowMs(): number | undefined {
+        if (this.serverOffsetMs === undefined) {
+            return undefined;
+        }
+        return this.now() + this.serverOffsetMs;
+    }
+
     private captureServerTime(headers: Headers): void {
         const rawTime = headers.get('x-server-time-ms');
         if (rawTime !== null && rawTime.trim() !== '') {
             const value = Number(rawTime.trim());
             if (Number.isFinite(value)) {
-                this.serverTime = value;
+                this.setServerTime(value);
                 return;
             }
         }
@@ -144,9 +160,14 @@ export class GrpcWebTransport {
         if (rawDate !== null) {
             const value = Date.parse(rawDate);
             if (!Number.isNaN(value)) {
-                this.serverTime = value;
+                this.setServerTime(value);
             }
         }
+    }
+
+    private setServerTime(value: number): void {
+        this.serverTime = value;
+        this.serverOffsetMs = value - this.now();
     }
 }
 

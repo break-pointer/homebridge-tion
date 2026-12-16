@@ -80,6 +80,8 @@ export interface LoginTokenResult {
 export interface AuthTransport {
     unary(method: string, request: Buffer, options?: UnaryOptions): Promise<Buffer>;
     serverTimeMs(): number | undefined;
+    /** Estimated current server time in milliseconds; preferred over the raw last reading. */
+    serverNowMs?(): number | undefined;
 }
 
 // tslint:disable-next-line:interface-name
@@ -459,8 +461,18 @@ export class TionAuth {
         return this.bundle;
     }
 
-    /** Server clock when a response has fixed it, else the injected wall clock. */
+    /**
+     * Current server clock: the transport's clock estimate (last reading plus
+     * elapsed local time) when available, else its raw reading, else wall clock.
+     * Never use the raw last reading alone: it freezes between responses and can
+     * hold an expiry check just outside the renewal window forever.
+     */
     private clockMs(): number {
+        const estimate =
+            this.transport.serverNowMs === undefined ? undefined : this.transport.serverNowMs();
+        if (estimate !== undefined && Number.isFinite(estimate)) {
+            return estimate;
+        }
         const serverTime = this.transport.serverTimeMs();
         return serverTime !== undefined && Number.isFinite(serverTime) ? serverTime : this.now();
     }

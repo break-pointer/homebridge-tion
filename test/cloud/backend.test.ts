@@ -53,6 +53,7 @@ function tokenBundle(userName: string): TokenBundle {
 function authWith(result: TokenBundle | Error): TionAuthLike {
     return {
         ensureFresh: async () => 'access-token',
+        renew: async () => undefined,
         load: async () => {
             if (result instanceof Error) {
                 throw result;

@@ -13,6 +13,7 @@ import {NatsConnectOptions} from '../../src/cloud/nats';
 import {DPAccess, DPSpec, DPType} from '../../src/cloud/profiles';
 import {ProtoReader, ProtoWriter, WireType} from '../../src/cloud/protobuf';
 import {decodeAutoControlParams} from '../../src/cloud/structure';
+import {GrpcTransportError} from '../../src/cloud/transport';
 import {ILog} from '../../src/homebridge/framework';
 
 const KEY = generateDeviceKey();
@@ -370,7 +371,12 @@ function makeLog(): FakeLog {
 class FakeAuth {
     public loadCalls = 0;
     public ensureFreshCalls = 0;
+    public renewCalls = 0;
     public failAuth?: Error;
+
+    public async renew(): Promise<void> {
+        this.renewCalls += 1;
+    }
 
     public async load(): Promise<TokenBundle> {
         this.loadCalls += 1;
@@ -408,6 +414,7 @@ class FakeTransport {
     public profileBody = profilesBody();
     public structureBody = defaultStructure();
     public fail?: Error;
+    public failOnce?: Error;
     public serverTime = 0;
 
     public unary(method: string, request: Buffer, options?: {token?: string; locationId?: string}): Promise<Buffer> {
@@ -417,6 +424,11 @@ class FakeTransport {
             token: options === undefined ? undefined : options.token,
             locationId: options === undefined ? undefined : options.locationId,
         });
+        if (this.failOnce !== undefined) {
+            const error = this.failOnce;
+            this.failOnce = undefined;
+            return Promise.reject(error);
+        }
         if (this.fail !== undefined) {
             return Promise.reject(this.fail);
         }
@@ -573,6 +585,46 @@ describe('TionCloud lifecycle', () => {
 
         expect(harness.snapshots).toHaveLength(1);
         expect(harness.healths).toEqual([{state: 'ok'}]);
+    });
+
+    it('renews once and retries when the server rejects the access token with HTTP 401', async () => {
+        const harness = makeHarness();
+        harness.transport.failOnce = new GrpcTransportError(
+            `gRPC-Web request ${PROFILES_METHOD} failed with HTTP 401`
+        );
+
+        await harness.cloud.start();
+
+        expect(harness.auth.renewCalls).toBe(1);
+        expect(harness.auth.ensureFreshCalls).toBe(4);
+        expect(harness.transport.calls.map(call => call.method)).toEqual([
+            PROFILES_METHOD,
+            PROFILES_METHOD,
+            STRUCTURE_METHOD,
+        ]);
+        expect(harness.snapshots).toHaveLength(1);
+        expect(harness.healths).toEqual([{state: 'ok'}]);
+    });
+
+    it('renews and retries a refresh rejected with HTTP 401', async () => {
+        jest.useFakeTimers();
+        try {
+            const harness = makeHarness();
+            await harness.cloud.start();
+            harness.transport.failOnce = new GrpcTransportError(
+                `gRPC-Web request ${STRUCTURE_METHOD} failed with HTTP 401`
+            );
+
+            jest.advanceTimersByTime(60000);
+            for (let index = 0; index < 10; index++) {
+                await Promise.resolve();
+            }
+
+            expect(harness.auth.renewCalls).toBe(1);
+            expect(harness.log.messages.some(line => line.includes('Cloud refresh failed'))).toBe(false);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it('selects the only location when homeName is absent', async () => {

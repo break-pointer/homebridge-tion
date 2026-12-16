@@ -319,4 +319,32 @@ describe('server time', () => {
         await transport.unary(METHOD, Buffer.alloc(0));
         expect(transport.serverTimeMs()).toBe(1700000060000);
     });
+
+    test('estimates the current server time from the last reading and elapsed local time', async () => {
+        let local = 1700000000000;
+        const {transport} = makeTransport(
+            grpcResponse([OK], {'x-server-time-ms': '1699999990000'}),
+            {now: () => local}
+        );
+        expect(transport.serverNowMs()).toBeUndefined();
+
+        await transport.unary(METHOD, Buffer.alloc(0));
+        expect(transport.serverTimeMs()).toBe(1699999990000);
+        expect(transport.serverNowMs()).toBe(1699999990000);
+
+        local += 5000;
+        expect(transport.serverNowMs()).toBe(1699999995000);
+    });
+
+    test('captures the server time from an HTTP error response', async () => {
+        let local = 1700000000000;
+        const {transport} = makeTransport(
+            grpcResponse([], {'x-server-time-ms': '1699999990000'}, 401),
+            {now: () => local}
+        );
+
+        await expect(transport.unary(METHOD, Buffer.alloc(0))).rejects.toThrow(/HTTP 401/);
+        expect(transport.serverTimeMs()).toBe(1699999990000);
+        expect(transport.serverNowMs()).toBe(1699999990000);
+    });
 });

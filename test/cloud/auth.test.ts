@@ -61,6 +61,7 @@ interface Harness {
     log: FakeLog;
     setClock(ms: number): void;
     setServerOffset(ms: number | undefined): void;
+    freezeRawServerTime(ms: number | undefined): void;
     setHandler(method: string, handler: Handler): void;
 }
 
@@ -69,6 +70,7 @@ function makeHarness(handlers: Record<string, Handler> = {}): Harness {
     const active: Record<string, Handler> = {...handlers};
     let clockMs = FIXED_MS;
     let serverOffsetMs: number | undefined;
+    let frozenRawServerMs: number | undefined;
 
     const transport = {
         unary: async (method: string, request: Buffer, options?: {token?: string}): Promise<Buffer> => {
@@ -83,7 +85,14 @@ function makeHarness(handlers: Record<string, Handler> = {}): Harness {
             }
             return Buffer.from(await handler(Buffer.from(request)));
         },
-        serverTimeMs: (): number | undefined => (serverOffsetMs === undefined ? undefined : clockMs + serverOffsetMs),
+        serverTimeMs: (): number | undefined =>
+            frozenRawServerMs !== undefined
+                ? frozenRawServerMs
+                : serverOffsetMs === undefined
+                ? undefined
+                : clockMs + serverOffsetMs,
+        serverNowMs: (): number | undefined =>
+            serverOffsetMs === undefined ? undefined : clockMs + serverOffsetMs,
     };
 
     const log = makeLog();
@@ -103,6 +112,9 @@ function makeHarness(handlers: Record<string, Handler> = {}): Harness {
         },
         setServerOffset(ms: number | undefined): void {
             serverOffsetMs = ms;
+        },
+        freezeRawServerTime(ms: number | undefined): void {
+            frozenRawServerMs = ms;
         },
         setHandler(method: string, handler: Handler): void {
             active[method] = handler;
@@ -446,6 +458,26 @@ describe('ensureFresh', () => {
 
         await expect(harness.auth.ensureFresh()).resolves.toBe(FIXTURE_ACCESS);
         expect(harness.calls).toHaveLength(0);
+    });
+
+    it('renews using the estimated server clock even when the raw last reading is frozen', async () => {
+        const harness = makeHarness({
+            [RENEW_ACCESS]: () =>
+                tokenResponse({
+                    accessToken: 'access-2',
+                    renewSessionToken: 'renew-2',
+                    accessExpiresAt: FIXED_SECONDS + 3600,
+                    refreshExpiresAt: FIXED_SECONDS + 86400,
+                }),
+        });
+        harness.setServerOffset(0);
+        // Last header reading stuck at T0 while real time moves on by 2 seconds.
+        harness.freezeRawServerTime(FIXED_MS);
+        await harness.auth.save(makeBundle({accessExpiresAt: FIXED_SECONDS + 61}));
+        harness.setClock(FIXED_MS + 2000);
+
+        await expect(harness.auth.ensureFresh()).resolves.toBe('access-2');
+        expect(harness.calls.map(call => call.method)).toEqual([RENEW_ACCESS]);
     });
 
     it('renews inside the 60-second window with the canonical signed proof', async () => {

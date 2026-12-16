@@ -33,7 +33,7 @@ import {
     encodeAutoControlParams,
     findProfile,
 } from './structure';
-import {UnaryOptions} from './transport';
+import {GrpcError, GrpcTransportError, UnaryOptions} from './transport';
 import {breezerCommand, DeviceData, productModel, stationCommand, toBackendDevice} from './views';
 
 const PROFILES_SERVICE = 'api.v1.device.profile.DeviceProfileLookupService';
@@ -55,6 +55,8 @@ const BACKOFF_SECONDS = [1, 2, 4, 8, 16, 32, 60];
 export interface TionAuthLike {
     /** Return a usable access token, renewing it when near expiry. */
     ensureFresh(): Promise<string>;
+    /** Force a renewal; used when the server rejects an otherwise unexpired token. */
+    renew(): Promise<void>;
     /** Re-read the token bundle; also heals a session replaced by `tion-login`. */
     load(): Promise<TokenBundle>;
 }
@@ -65,6 +67,8 @@ export interface TionCloudTransport {
     unary(method: string, request: Buffer, options?: UnaryOptions): Promise<Buffer>;
     /** Latest server clock reading in milliseconds, when a response carried one. */
     serverTimeMs?(): number | undefined;
+    /** Estimated current server time; preferred over the raw last reading. */
+    serverNowMs?(): number | undefined;
 }
 
 /** The NATS surface the lifecycle drives; `NatsClient` satisfies it. */
@@ -308,23 +312,18 @@ export class TionCloud {
 
     private async connectOnce(): Promise<void> {
         const bundle = await this.auth.load();
-        const accessToken = await this.auth.ensureFresh();
         const keyId = loadDeviceKey(bundle.deviceKeyPem).keyId;
 
-        const profilesBody = await this.transport.unary(
-            `${PROFILES_SERVICE}/${PROFILES_METHOD}`,
-            Buffer.alloc(0),
-            {token: accessToken}
-        );
+        const profilesBody = await this.authedUnary(`${PROFILES_SERVICE}/${PROFILES_METHOD}`, Buffer.alloc(0));
         this.setProfiles(profilesBody);
 
-        const structureBody = await this.transport.unary(
+        const structureBody = await this.authedUnary(
             `${LOCATION_READER_SERVICE}/${STRUCTURE_METHOD}`,
-            Buffer.alloc(0),
-            {token: accessToken}
+            Buffer.alloc(0)
         );
         const locations = decodeStructure(structureBody, this.profiles);
         const location = this.selectLocation(locations);
+        const accessToken = await this.auth.ensureFresh();
 
         const attempt = {};
         const nats = this.natsFactory();
@@ -382,20 +381,14 @@ export class TionCloud {
         }
         this.refreshing = true;
         try {
-            const accessToken = await this.auth.ensureFresh();
-            const structureBody = await this.transport.unary(
+            const structureBody = await this.authedUnary(
                 `${LOCATION_READER_SERVICE}/${STRUCTURE_METHOD}`,
-                Buffer.alloc(0),
-                {token: accessToken}
+                Buffer.alloc(0)
             );
             let locations = decodeStructure(structureBody, this.profiles);
             const freshProfiles = this.unknownProfileIds(locations);
             if (freshProfiles.length > 0) {
-                const profilesBody = await this.transport.unary(
-                    `${PROFILES_SERVICE}/${PROFILES_METHOD}`,
-                    Buffer.alloc(0),
-                    {token: accessToken}
-                );
+                const profilesBody = await this.authedUnary(`${PROFILES_SERVICE}/${PROFILES_METHOD}`, Buffer.alloc(0));
                 this.setProfiles(profilesBody);
                 freshProfiles.forEach(id => this.profilesRetried.add(id));
                 locations = decodeStructure(structureBody, this.profiles);
@@ -544,13 +537,31 @@ export class TionCloud {
             const name = location === undefined ? 'the selected location' : `location "${location.name}"`;
             throw new CloudCommandError(`Cannot disable the room auto mode: ${name} has no id`);
         }
-        const token = await this.auth.ensureFresh();
-        const response = await this.transport.unary(
+        const response = await this.authedUnary(
             `${ROOM_WRITER_SERVICE}/${AUTO_CONTROL_METHOD}`,
             encodeAutoControlParams(params),
-            {token, locationId: location.id}
+            {locationId: location.id}
         );
         checkAutoControlResponse(response);
+    }
+
+    /**
+     * Authenticated gRPC-Web call. The server can reject a token the local clock
+     * still considers fresh (early revocation, clock skew); renew once and retry
+     * instead of looping on 401 until the bundle expires.
+     */
+    private async authedUnary(method: string, request: Buffer, options: UnaryOptions = {}): Promise<Buffer> {
+        const token = await this.auth.ensureFresh();
+        try {
+            return await this.transport.unary(method, request, {...options, token});
+        } catch (error) {
+            if (!isUnauthenticated(error)) {
+                throw error;
+            }
+            await this.auth.renew();
+            const fresh = await this.auth.ensureFresh();
+            return this.transport.unary(method, request, {...options, token: fresh});
+        }
     }
 
     private publishAndWait(
@@ -738,7 +749,14 @@ export class TionCloud {
     }
 
     private serverTimestamp(): number {
-        const serverMs = this.transport.serverTimeMs === undefined ? undefined : this.transport.serverTimeMs();
+        const estimate =
+            this.transport.serverNowMs === undefined ? undefined : this.transport.serverNowMs();
+        const serverMs =
+            estimate !== undefined && Number.isFinite(estimate)
+                ? estimate
+                : this.transport.serverTimeMs === undefined
+                ? undefined
+                : this.transport.serverTimeMs();
         const ms = serverMs !== undefined && Number.isFinite(serverMs) ? serverMs : this.now();
         return Math.floor(ms / 1000);
     }
@@ -1038,3 +1056,11 @@ function readDpId(bytes: Buffer): number | undefined {
     return dpId;
 }
 
+
+/** True when the server rejected the access token (HTTP 401 or gRPC UNAUTHENTICATED). */
+function isUnauthenticated(error: unknown): boolean {
+    if (error instanceof GrpcError) {
+        return error.status === 16;
+    }
+    return error instanceof GrpcTransportError && /\bHTTP 401\b/.test(error.message);
+}
