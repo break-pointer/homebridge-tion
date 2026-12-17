@@ -452,8 +452,15 @@ function captchaFromBrowser(): (options: {port: number; siteKey: string}) => Pro
 
             server.listen().then(
                 port => {
-                    const pageUrl = port === 80 ? 'http://localhost/' : `http://localhost:${port}/`;
-                    process.stdout.write(`Open ${pageUrl} in a browser on this machine.\n`);
+                    if (port === 80) {
+                        process.stdout.write('Open http://localhost/ in a browser on this machine.\n');
+                    } else {
+                        process.stdout.write(
+                            `Captcha page listening on http://127.0.0.1:${port}/. ` +
+                                'Tion accepts it only at http://localhost/ (port 80): ' +
+                                'open that address through the SSH tunnel, or rerun with --port 80.\n'
+                        );
+                    }
                 },
                 error => {
                     if (settled) {
