@@ -120,6 +120,7 @@ describe('tion-login CLI', () => {
         expect(output).toContain('homebridge-tion.auth.v2.json');
         expect(output).toContain('"transport": "cloud"');
         expect(output).toContain('<storage>/persist');
+        expect(output).toContain('docker cp');
         expect(output).toContain('restart Homebridge');
     });
 
@@ -157,6 +158,7 @@ describe('tion-login CLI', () => {
         const output = deps.lines.join('\n');
         expect(output).toMatch(/origin/i);
         expect(output).toContain('--port 80');
+        expect(output).toContain('ssh -L 80:127.0.0.1:12345');
     });
 
     test('resolveBundlePath prefers --out and otherwise uses the persist directory', () => {

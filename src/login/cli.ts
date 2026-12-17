@@ -50,17 +50,23 @@ Run it from an installed plugin (<homebridge>/node_modules/.bin/tion-login) or
 with: npx --package homebridge-tion tion-login.
 
 Open the printed address (usually http://localhost/) on the machine running
-this helper. Tion checks the captcha origin, so a port other than 80 may be
-rejected: use --port 80, or run the helper on the Homebridge host and forward
-local port 80 with an SSH tunnel. The bundle defaults to Homebridge's persist
-directory because that is what the plugin reads through user.persistPath().
+this helper. Tion checks the captcha origin and accepts only http://localhost/
+(port 80): use --port 80 on this machine, or for a remote/headless host run
+the helper there on a free port (e.g. --port 8080) and from the browser
+machine tunnel port 80 to it: sudo ssh -L 80:127.0.0.1:8080 <host>.
+The bundle defaults to Homebridge's persist directory because that is what the
+plugin reads through user.persistPath().
 The tokens never go into config.json; after login the helper prints the
 config lines to add ("transport": "cloud") and, with --out, where to copy the
 bundle on the Homebridge host.`;
 
-const ORIGIN_WARNING =
-    'Warning: Tion checks the captcha origin and may reject a non-80 port. ' +
-    'Use --port 80, or run with an SSH tunnel so the browser reaches localhost:80.';
+function originWarning(port: number): string {
+    return (
+        'Warning: Tion checks the captcha origin and accepts the page only at http://localhost/ (port 80). ' +
+        'Either use --port 80 on this machine, or from the browser machine forward port 80 to this helper: ' +
+        `sudo ssh -L 80:127.0.0.1:${port} <this-host>, then open http://localhost/.`
+    );
+}
 
 // tslint:disable-next-line:interface-name
 export interface LoginCliOptions {
@@ -285,6 +291,8 @@ function logNextSteps(email: string, options: LoginCliOptions, deps: LoginDeps):
         deps.log('  Copy the bundle to the Homebridge host persist directory as homebridge-tion.auth.v2.json');
         deps.log('  with mode 0600. Homebridge uses <storage>/persist (by default ~/.homebridge/persist),');
         deps.log('  or <dir>/persist when started with -U <dir>.');
+        deps.log('  For Homebridge in Docker, copy the file into the container persist directory');
+        deps.log('  (usually /homebridge/persist) with docker cp, mode 0600.');
     } else {
         deps.log(`  The plugin reads the bundle from ${deps.savePath}.`);
     }
@@ -294,7 +302,7 @@ function logNextSteps(email: string, options: LoginCliOptions, deps: LoginDeps):
 /** Run one parsed login attempt; shared by `runLogin` and the bin entry point. */
 export async function runLoginWithOptions(options: LoginCliOptions, deps: LoginDeps): Promise<number> {
     if (options.port !== DEFAULT_PORT) {
-        deps.log(ORIGIN_WARNING);
+        deps.log(originWarning(options.port));
     }
 
     try {

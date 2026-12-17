@@ -101,19 +101,36 @@ npx --package homebridge-tion tion-login --persist-path <каталог persist 
 
 Полезные параметры: `--out <файл>` — записать пакет в указанный файл вместо каталога persist; `--port <номер>` — порт страницы captcha; `--password-stdin` — прочитать пароль из stdin; `--help` — справка.
 
-### Homebridge без браузера (headless)
+### Homebridge без браузера (headless и Docker)
 
-Captcha должна открываться в браузере на той же машине, где запущен `tion-login`, через `http://localhost/` (порт 80). Если на хосте Homebridge нет браузера, есть два пути.
+Captcha должна открываться в браузере по адресу ровно `http://localhost/` (порт 80 машины с браузером). Сам помощник при этом может слушать любой свободный порт на хосте Homebridge: браузер обращается к порту 80 вашего компьютера, а SSH-туннель перенаправляет его к помощнику. Это удобно, когда Homebridge стоит на удалённом сервере или в Docker.
 
-**Запустить помощник на машине с браузером и перенести пакет.** Выполните `tion-login` на своём компьютере (с `--out`, если не хотите писать в локальный `~/.homebridge/persist`), затем скопируйте полученный `homebridge-tion.auth.v2.json` в каталог persist Homebridge. Убедитесь, что пользователь, от которого работает Homebridge, может прочитать файл, и что права остаются `0600`.
-
-**Пробросить порт 80 по SSH.** Запустите помощник на хосте Homebridge с `--port 80`, а на машине с браузером откройте туннель:
+**Способ 1: помощник на хосте Homebridge, браузер на вашем компьютере (пакет никуда копировать не нужно).** На хосте запустите:
 
 ```shell
-ssh -L 80:localhost:80 user@homebridge-host
+tion-login --persist-path <каталог persist Homebridge> --port 8080
 ```
 
-После этого открывайте `http://localhost/` в браузере. Tion проверяет origin captcha и может отклонить порт, отличный от 80. Помощник печатает `http://localhost/` для порта 80 и `http://localhost:<port>/` для другого порта; если порт не 80, Tion может отклонить captcha — используйте туннель или `--port 80`.
+(`sudo` на хосте не нужен: порт 8080 непривилегированный.) На своём компьютере откройте туннель и затем `http://localhost/` в браузере:
+
+```shell
+sudo ssh -L 80:127.0.0.1:8080 user@homebridge-host
+```
+
+`sudo` нужен на вашем компьютере, чтобы занять локальный порт 80. Пакет записывается сразу в `<каталог persist Homebridge>`. Для Docker этот способ работает, если каталог persist смонтирован в контейнер из хоста: укажите в `--persist-path` его путь на хосте (или запустите помощник внутри контейнера с проброшенным портом 8080).
+
+**Способ 2: помощник на компьютере с браузером, затем перенести пакет.** Запустите на своём компьютере:
+
+```shell
+npx --package homebridge-tion tion-login --out ~/homebridge-tion.auth.v2.json
+```
+
+Откройте `http://localhost/`, пройдите проверку; помощник напишет, куда положить файл. Перенесите пакет на хост Homebridge:
+
+- **Обычный хост:** `scp ~/homebridge-tion.auth.v2.json user@host:/path/to/persist/homebridge-tion.auth.v2.json`, затем `chmod 600` и владелец — пользователь Homebridge.
+- **Docker:** скопируйте файл в каталог хоста, смонтированный в контейнер как `/homebridge/persist` (или `/homebridge`), либо выполните `docker cp ~/homebridge-tion.auth.v2.json <container>:/homebridge/persist/homebridge-tion.auth.v2.json` и `docker exec <container> chmod 600 /homebridge/persist/homebridge-tion.auth.v2.json`. Если Homebridge запущен с `-U <dir>` или другим томом, путь внутри контейнера — `<dir>/persist`.
+
+Права файла должны оставаться `0600`, а пользователь, от которого работает Homebridge (в официальном образе — root), должен иметь к нему доступ. После копирования добавьте в конфигурацию платформы строки, которые напечатал помощник (`"transport": "cloud"`, при желании `"cloudEmail"`), и перезапустите Homebridge.
 
 ## Локальный режим: `tion-local-hash`
 
