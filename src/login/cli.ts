@@ -8,6 +8,7 @@
  * tokens are never logged.
  */
 
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import readline from 'readline';
@@ -92,9 +93,48 @@ export interface LoginDeps {
     emailCodeTimeoutMs?: number;
 }
 
+/**
+ * Home of the invoking user when the helper runs under `sudo` (needed to bind
+ * port 80). Without this, `sudo tion-login` would default to /root/.homebridge.
+ */
+function sudoUserHome(): string | undefined {
+    const user = process.env.SUDO_USER;
+    if (user === undefined || user === '' || typeof process.getuid !== 'function' || process.getuid() !== 0) {
+        return undefined;
+    }
+    try {
+        for (const line of fs.readFileSync('/etc/passwd', 'utf8').split('\n')) {
+            const fields = line.split(':');
+            if (fields[0] === user && fields[5]) {
+                return fields[5];
+            }
+        }
+    } catch {
+        // Fall through to the current home directory.
+    }
+    return undefined;
+}
+
 /** Homebridge stores its persisted data under `~/.homebridge/persist`. */
 function defaultPersistPath(): string {
-    return path.join(os.homedir(), '.homebridge', 'persist');
+    return path.join(sudoUserHome() ?? os.homedir(), '.homebridge', 'persist');
+}
+
+/** Give a bundle written under sudo back to the invoking user (mode stays 0600). */
+function giveSavedBundleToSudoUser(savePath: string): void {
+    if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+        return;
+    }
+    const uid = Number(process.env.SUDO_UID);
+    const gid = Number(process.env.SUDO_GID);
+    if (!Number.isInteger(uid) || !Number.isInteger(gid) || process.env.SUDO_USER === undefined) {
+        return;
+    }
+    try {
+        fs.chownSync(savePath, uid, gid);
+    } catch {
+        process.stderr.write(`Warning: could not change the owner of ${savePath} to ${process.env.SUDO_USER}\n`);
+    }
 }
 
 function asError(error: unknown): Error {
@@ -514,6 +554,9 @@ function main(): void {
 
     runLoginWithOptions(options, deps).then(
         code => {
+            if (code === 0) {
+                giveSavedBundleToSudoUser(savePath);
+            }
             process.exitCode = code;
             // tion-login is a one-shot helper: never let a stray handle (for
             // example a readline prompt) keep the process alive after the
