@@ -98,6 +98,9 @@ describe('tion-login CLI', () => {
         expect(output).toContain(EMAIL);
         expect(output).toContain('Home');
         expect(output).toContain('Breezer');
+        expect(output).toContain('"transport": "cloud"');
+        expect(output).toContain(`"cloudEmail": "${EMAIL}"`);
+        expect(output).toContain('restart Homebridge');
         for (const secret of [PASSWORD, CAPTCHA, ACCESS, RENEW]) {
             expect(output).not.toContain(secret);
         }
@@ -106,6 +109,18 @@ describe('tion-login CLI', () => {
             .replace(/-----[^-]+-----/g, '')
             .replace(/\s+/g, '');
         expect(output.replace(/\s+/g, '')).not.toContain(pemBody);
+    });
+
+    test('--out prints where the plugin expects the bundle on the Homebridge host', async () => {
+        const deps = makeDeps({savePath: '/tmp/custom-bundle.json'});
+        expect(await runLogin(['--email', EMAIL, '--out', '/tmp/custom-bundle.json', '--port', '80'], deps)).toBe(0);
+
+        const output = deps.lines.join('\n');
+        expect(output).toContain('Saved the Tion session to /tmp/custom-bundle.json');
+        expect(output).toContain('homebridge-tion.auth.v2.json');
+        expect(output).toContain('"transport": "cloud"');
+        expect(output).toContain('<storage>/persist');
+        expect(output).toContain('restart Homebridge');
     });
 
     test('a rejected e-mail code fails without retrying the password', async () => {

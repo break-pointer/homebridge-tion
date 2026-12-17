@@ -46,11 +46,17 @@ Options:
   --password-stdin       Read the password from stdin instead of prompting
   --help                 Show this help
 
-Open http://localhost:<port>/ on the machine running this helper. Tion checks
-the captcha origin, so a port other than 80 may be rejected: use --port 80, or
-run the helper on the Homebridge host and forward local port 80 with an SSH
-tunnel. The bundle defaults to Homebridge's persist directory because that is
-what the plugin reads through user.persistPath().`;
+Run it from an installed plugin (<homebridge>/node_modules/.bin/tion-login) or
+with: npx --package homebridge-tion tion-login.
+
+Open the printed address (usually http://localhost/) on the machine running
+this helper. Tion checks the captcha origin, so a port other than 80 may be
+rejected: use --port 80, or run the helper on the Homebridge host and forward
+local port 80 with an SSH tunnel. The bundle defaults to Homebridge's persist
+directory because that is what the plugin reads through user.persistPath().
+The tokens never go into config.json; after login the helper prints the
+config lines to add ("transport": "cloud") and, with --out, where to copy the
+bundle on the Homebridge host.`;
 
 const ORIGIN_WARNING =
     'Warning: Tion checks the captcha origin and may reject a non-80 port. ' +
@@ -266,7 +272,23 @@ async function login(options: LoginCliOptions, deps: LoginDeps): Promise<number>
         }
     }
     deps.log(`Saved the Tion session to ${deps.savePath}`);
+    logNextSteps(email, options, deps);
     return 0;
+}
+
+function logNextSteps(email: string, options: LoginCliOptions, deps: LoginDeps): void {
+    deps.log('Next steps:');
+    deps.log('  Add to the Tion platform block in Homebridge config.json:');
+    deps.log('    "transport": "cloud"');
+    deps.log(`    "cloudEmail": ${JSON.stringify(email)}`);
+    if (options.out !== undefined) {
+        deps.log('  Copy the bundle to the Homebridge host persist directory as homebridge-tion.auth.v2.json');
+        deps.log('  with mode 0600. Homebridge uses <storage>/persist (by default ~/.homebridge/persist),');
+        deps.log('  or <dir>/persist when started with -U <dir>.');
+    } else {
+        deps.log(`  The plugin reads the bundle from ${deps.savePath}.`);
+    }
+    deps.log('  Then restart Homebridge.');
 }
 
 /** Run one parsed login attempt; shared by `runLogin` and the bin entry point. */
