@@ -1,6 +1,6 @@
 import {ILog, IHomebridgeAccessory, UuidGen} from './homebridge/framework';
 import {LocalDeviceBase} from './devices/base';
-import {BreezerDevice} from './devices/breezer';
+import {BreezerDevice, RECIRCULATION_SUBTYPE} from './devices/breezer';
 import {StationDevice} from './devices/station';
 import {Co2PlusDevice} from './devices/co2plus';
 
@@ -91,7 +91,7 @@ export class AccessoriesFactory implements IAccessoriesFactory {
 
         if (device.isAirIntakeInstalled) {
             breezerAccessory
-                .addService(this.serviceRegistry.Switch, 'Рециркуляция')
+                .addService(this.serviceRegistry.Switch, 'Рециркуляция', RECIRCULATION_SUBTYPE)
                 .setCharacteristic(this.characteristicRegistry.On, false);
         }
 
@@ -159,9 +159,7 @@ export class AccessoriesFactory implements IAccessoriesFactory {
             .getService(this.serviceRegistry.AccessoryInformation)
             .setCharacteristic(this.characteristicRegistry.Manufacturer, 'Tion')
             .setCharacteristic(this.characteristicRegistry.Model, device.modelName)
-            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.mac)
-            .setCharacteristic(this.characteristicRegistry.FirmwareRevision, device.firmwareRevision)
-            .setCharacteristic(this.characteristicRegistry.HardwareRevision, device.hardwareRevision);
+            .setCharacteristic(this.characteristicRegistry.SerialNumber, device.serialNumber);
 
         return accessory;
     }
