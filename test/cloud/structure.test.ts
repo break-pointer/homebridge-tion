@@ -23,13 +23,6 @@ function int64Field(field: number, value: number | bigint): Buffer {
         .finish();
 }
 
-function sint64Field(field: number, value: number): Buffer {
-    return new ProtoWriter()
-        .varint(field * 8 + WireType.Varint)
-        .sint(value)
-        .finish();
-}
-
 function fixed64Field(field: number, value: bigint): Buffer {
     return new ProtoWriter()
         .varint(field * 8 + WireType.Fixed64)
@@ -75,10 +68,6 @@ function wrappedInt(field: number, value: number | bigint): Buffer {
     return bytesField(field, int64Field(1, value));
 }
 
-function wrappedSint64(field: number, value: number): Buffer {
-    return bytesField(field, sint64Field(1, value));
-}
-
 function autoControlSettings(
     enabled: boolean,
     speedMin: number,
@@ -113,7 +102,7 @@ interface DeviceParts {
 function device(id: string, name: string, parts: DeviceParts = {}): Buffer {
     const output: Buffer[] = [wrappedString(1, id), wrappedString(2, name)];
     if (parts.model !== undefined) {
-        output.push(wrappedSint64(3, parts.model));
+        output.push(wrappedInt(3, parts.model));
     }
     if (parts.submodel !== undefined) {
         output.push(wrappedInt(4, parts.submodel));
@@ -444,6 +433,7 @@ describe('decodeStructure', () => {
         const [home] = decodeStructure(body, PROFILES);
 
         expect(home.devices.map(item => item.profileId)).toEqual([STALE_PROFILE, STALE_PROFILE, STALE_PROFILE]);
+        expect(home.devices.map(item => item.model)).toEqual([32771, 16384, 16384]);
         expect(home.devices.map(item => item.productId)).toEqual(['b4s_ble', 'bs3xx_rf', '']);
     });
 

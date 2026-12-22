@@ -67,13 +67,6 @@ function int64Field(field: number, value: number | bigint): Buffer {
         .finish();
 }
 
-function sint64Field(field: number, value: number): Buffer {
-    return new ProtoWriter()
-        .varint(field * 8 + WireType.Varint)
-        .sint(value)
-        .finish();
-}
-
 function fixed64Field(field: number, value: bigint): Buffer {
     return new ProtoWriter()
         .varint(field * 8 + WireType.Fixed64)
@@ -112,10 +105,6 @@ function wrappedGuid(field: number, uuid: string): Buffer {
 
 function wrappedInt(field: number, value: number | bigint): Buffer {
     return bytesField(field, int64Field(1, value));
-}
-
-function wrappedSint64(field: number, value: number): Buffer {
-    return bytesField(field, sint64Field(1, value));
 }
 
 function intRange(min: number, max: number, step: number, scale: number, unit: string): Buffer {
@@ -195,7 +184,7 @@ interface DeviceParts {
 function device(id: string, name: string, parts: DeviceParts = {}): Buffer {
     const output: Buffer[] = [wrappedString(1, id), wrappedString(2, name)];
     if (parts.model !== undefined) {
-        output.push(wrappedSint64(3, parts.model));
+        output.push(wrappedInt(3, parts.model));
     }
     if (parts.submodel !== undefined) {
         output.push(wrappedInt(4, parts.submodel));
@@ -704,6 +693,33 @@ describe('TionCloud lifecycle', () => {
 
         expect(harness.snapshots).toHaveLength(before);
         expect(harness.log.messages.some(message => message.includes('malformed'))).toBe(true);
+    });
+
+    it('warns when a device is skipped for a missing profile or an unsupported product', async () => {
+        const unsupportedProfileId = '0199dead-0000-7000-8000-00000000000a';
+        const body = structureResponse(
+            [
+                location(LOCATION_ID, LOCATION_SID, LOCATION_NAME, [], [
+                    device('DEV8', 'Mystery', {profileId: unsupportedProfileId, model: 555}),
+                    device('DEV9', 'Unknown', {profileId: '0199dead-0000-7000-8000-000000000009', model: 999}),
+                ]),
+            ],
+            WSTOKEN
+        );
+        const harness = makeHarness({structureBody: body});
+        harness.transport.profileBody = Buffer.concat([
+            profilesBody(),
+            bytesField(1, profileEntry(unsupportedProfileId, profileSource('mystery', 555, [0], []))),
+        ]);
+        await harness.cloud.start();
+
+        expect(harness.snapshots[harness.snapshots.length - 1].devices).toEqual([]);
+        expect(
+            harness.log.messages.some(message => message.includes('Skipping device DEV9: no matching profile'))
+        ).toBe(true);
+        expect(
+            harness.log.messages.some(message => message.includes('Skipping device DEV8: unsupported product "mystery"'))
+        ).toBe(true);
     });
 
     it('re-reads the structure on the 60 s refresh and updates online', async () => {

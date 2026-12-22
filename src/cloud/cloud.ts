@@ -703,10 +703,15 @@ export class TionCloud {
         for (const device of location.devices) {
             const profile = this.profileOf(device);
             if (profile === undefined) {
+                this.log.warn(
+                    `Skipping device ${device.id}: no matching profile ` +
+                        `(model ${device.model ?? 0}, submodel ${device.submodel ?? 0})`
+                );
                 continue;
             }
             const productId = this.productIdOf(device, profile);
             if (productModel(productId) === undefined) {
+                this.log.warn(`Skipping device ${device.id}: unsupported product "${productId}"`);
                 continue;
             }
             try {

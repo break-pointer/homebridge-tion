@@ -12,7 +12,8 @@
  *                             repeated DeviceInfo device = 10; … }
  *   RoomInfo                { wrapper<Guid> id = 1; wrapper<string> name = 2; AutoControl auto = 7; … }
  *   DeviceInfo              { wrapper<string> id = 1; wrapper<string> name = 2;
- *                             wrapper<Guid> room = 10; wrapper<Guid> profile = 11;
+ *                             wrapper<int64> model = 3; wrapper<Guid> room = 10;
+ *                             wrapper<Guid> profile = 11;
  *                             bool online = 15; wrapper<uint64> mac = 16..19;
  *                             wrapper<string> parent = 20; … }
  *   Guid                    { fixed64 lo = 1; fixed64 hi = 2 }   // .NET
@@ -201,12 +202,12 @@ function decodeWrappedUint64(message: ProtoReader): bigint {
     return value;
 }
 
-function decodeWrappedSint64(message: ProtoReader): number | undefined {
+function decodeWrappedInt64(message: ProtoReader): number | undefined {
     let value: number | undefined;
     while (!message.atEnd()) {
         const {field, wireType} = readTag(message);
         if (field === 1 && wireType === WireType.Varint) {
-            const candidate = message.sint();
+            const candidate = Number(message.int64());
             if (value === undefined) {
                 value = candidate;
             }
@@ -330,7 +331,7 @@ function decodeDevice(message: ProtoReader, profiles: ReadonlyMap<string, Device
                 name = value;
             }
         } else if (field === 3 && wireType === WireType.LengthDelimited) {
-            const value = decodeWrappedSint64(message.message());
+            const value = decodeWrappedInt64(message.message());
             if (model === undefined) {
                 model = value;
             }
