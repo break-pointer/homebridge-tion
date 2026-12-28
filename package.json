@@ -1,6 +1,6 @@
 {
   "name": "homebridge-tion",
-  "version": "3.0.1-alpha.1",
+  "version": "3.0.1",
   "description": "Homebridge plugin to control Tion breezers",
   "main": "./dist/index.js",
   "bin": {
