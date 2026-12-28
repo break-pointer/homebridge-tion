@@ -188,13 +188,22 @@ test('non-positive maxSpeed and NaN speed are normalized for HomeKit', () => {
     expect(Number.isNaN(speed.value)).toBe(false);
 });
 
-test('filter values are read directly from the normalized state', () => {
+test('filter life level is scaled from the state fraction to HomeKit percent', () => {
     const device = new BreezerDevice(o2Device, log, config, execute, services, characteristics);
     attachAccessories(device);
     device.updateState({...o2BreezerState, filterLifeLevel: 2 / 3, filterChangeIndication: false});
     const filter = device.accessories[0].getService(services.FilterMaintenance)!;
-    expect(filter.getCharacteristic(characteristics.FilterLifeLevel).value).toBeCloseTo(2 / 3);
+    expect(filter.getCharacteristic(characteristics.FilterLifeLevel).value).toBe(67);
     expect(filter.getCharacteristic(characteristics.FilterChangeIndication).value).toBe(0);
+
+    device.updateState({...o2BreezerState, filterLifeLevel: 92 / 180, filterChangeIndication: false});
+    expect(filter.getCharacteristic(characteristics.FilterLifeLevel).value).toBe(51);
+
+    device.updateState({...o2BreezerState, filterLifeLevel: 1, filterChangeIndication: false});
+    expect(filter.getCharacteristic(characteristics.FilterLifeLevel).value).toBe(100);
+
+    device.updateState({...o2BreezerState, filterLifeLevel: NaN, filterChangeIndication: false});
+    expect(filter.getCharacteristic(characteristics.FilterLifeLevel).value).toBe(0);
 
     device.updateState({...o2BreezerState, filterLifeLevel: 0, filterChangeIndication: true});
     expect(filter.getCharacteristic(characteristics.FilterLifeLevel).value).toBe(0);
