@@ -438,7 +438,7 @@ export class BreezerDevice extends LocalDeviceBase {
     }
 
     private filterLifeLevel(): number {
-        return this.finite(this.state.filterLifeLevel);
+        return Math.round(this.finite(this.state.filterLifeLevel) * 100);
     }
 
     private filterChangeIndication(): boolean {
