@@ -313,7 +313,36 @@ describe('Tion platform on the backend interface', () => {
         hbApi.send('didFinishLaunching');
         await flushPromises();
         backend.emitSnapshot(o2Snapshot());
-        backend.emitSnapshot({devices: []});
+        const replacement: BackendDevice = {...cloud4SDevice, id: 'mac:112233445566', mac: '11:22:33:44:55:66'};
+        backend.emitSnapshot({devices: [replacement]});
         expect(hbApi.unregisterPlatformAccessories).toHaveBeenCalled();
+    });
+
+    test('an empty snapshot keeps accessories and marks them unreachable', async () => {
+        const {platform, hbApi, backend, log} = setupWithBackend();
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot(o2Snapshot());
+        const devices = platform['devices'] as Map<string, any>;
+        const breezer = Array.from(devices.values())[0];
+        const accessory = breezer.accessories[0];
+        backend.emitSnapshot({devices: []});
+        expect(hbApi.unregisterPlatformAccessories).not.toHaveBeenCalled();
+        expect(devices.size).toBe(1);
+        expect(accessory.reachable).toBe(false);
+        const message = log.warn.mock.calls.map((call: any[]) => call.join(' ')).join(' ');
+        expect(message).toContain('empty device snapshot');
+        backend.emitSnapshot(o2Snapshot());
+        expect(accessory.reachable).toBe(true);
+    });
+
+    test('an empty first snapshot keeps cached accessories', async () => {
+        const cached = cachedAccessory('Breezer', 'uuid-main', 'AA:BB:CC:DD:EE:FF');
+        const {platform, hbApi, backend} = setupWithBackend();
+        platform.loadCachedAccessory(cached);
+        hbApi.send('didFinishLaunching');
+        await flushPromises();
+        backend.emitSnapshot({devices: []});
+        expect(hbApi.unregisterPlatformAccessories).not.toHaveBeenCalled();
     });
 });

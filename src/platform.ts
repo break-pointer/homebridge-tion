@@ -73,6 +73,17 @@ export class TionPlatform {
     }
 
     public applySnapshot(snapshot: BackendSnapshot): void {
+        if (snapshot.devices.length === 0) {
+            if (this.devices.size > 0 || this.hbAccessories.length > 0) {
+                this.log.warn('Received an empty device snapshot; keeping the previously registered accessories.');
+            }
+            this.devices.forEach(device => {
+                device.reachable = false;
+                device.accessories.forEach(accessory => (accessory.reachable = false));
+            });
+            return;
+        }
+
         const active: ActiveDevice[] = [];
         const seen = new Set<string>();
 
